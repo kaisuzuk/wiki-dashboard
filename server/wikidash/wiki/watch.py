@@ -9,7 +9,7 @@ from pathlib import Path
 
 from watchfiles import Change, awatch
 
-from .store import WikiStore
+from .store import WikiStore, nfc
 
 log = logging.getLogger(__name__)
 
@@ -22,10 +22,18 @@ async def watch_wiki(
     stop: asyncio.Event,
     poll: bool = False,
 ) -> None:
-    def keep(_change: Change, path: str) -> bool:
+    def relpath(path: str) -> str | None:
         try:
             rel = Path(path).resolve().relative_to(store.root).as_posix()
         except ValueError:
+            return None
+        # macOS は濁点などを分けた形（NFD）で返すことがあるので、NFC にそろえる
+        return nfc(rel)
+
+    def keep(_change: Change, path: str) -> bool:
+        rel = relpath(path)
+        # Wiki のフォルダー自体（"."）の通知は macOS の起動直後に届くことがあるので除く
+        if rel is None or rel == ".":
             return False
         return store.is_visible(rel) and not Path(path).name.startswith(".wikidash-")
 
@@ -40,8 +48,11 @@ async def watch_wiki(
     ):
         items = []
         for change, path in changes:
-            rel = Path(path).resolve().relative_to(store.root).as_posix()
-            items.append({"kind": _KIND.get(change, "modified"), "path": rel})
+            rel = relpath(path)
+            if rel and rel != ".":
+                items.append({"kind": _KIND.get(change, "modified"), "path": rel})
+        if not items:
+            continue
         items.sort(key=lambda x: x["path"])
         log.debug("changes: %s", items)
         on_changes(items)

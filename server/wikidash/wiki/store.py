@@ -8,7 +8,9 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import sys
 import tempfile
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -49,6 +51,11 @@ class FileData:
 
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()[:16]
+
+
+def nfc(name: str) -> str:
+    """macOS は名前を NFD で返すことがある。画面と通知でパスを一致させるため NFC にそろえる。"""
+    return unicodedata.normalize("NFC", name) if sys.platform == "darwin" else name
 
 
 def _natural_key(name: str):
@@ -92,11 +99,12 @@ class WikiStore:
             for e in it:
                 if e.name in self.excludes or e.name.startswith("."):
                     continue
-                path = f"{rel.strip('/')}/{e.name}" if rel.strip("/") else e.name
+                name = nfc(e.name)
+                path = f"{rel.strip('/')}/{name}" if rel.strip("/") else name
                 if e.is_dir(follow_symlinks=False):
-                    dirs.append(Entry(e.name, path, "dir"))
+                    dirs.append(Entry(name, path, "dir"))
                 elif e.is_file(follow_symlinks=False):
-                    files.append(Entry(e.name, path, "file"))
+                    files.append(Entry(name, path, "file"))
         dirs.sort(key=lambda x: _natural_key(x.name))
         files.sort(key=lambda x: _natural_key(x.name))
         return dirs + files

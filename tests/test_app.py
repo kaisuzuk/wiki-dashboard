@@ -62,6 +62,13 @@ async def test_change_events_reach_subscribers(wiki, tmp_path):
         assert (await anext(gen)).startswith(b"retry")
         await asyncio.sleep(0.3)
         (wiki / "5_notes/設計メモ.md").write_text("外部の変更\n", encoding="utf-8")
-        line = await asyncio.wait_for(anext(gen), 5)
+        target = "5_notes/設計メモ.md".encode()
+
+        async def until_target():
+            async for line in gen:
+                if b'"files"' in line and target in line:
+                    return line
+
+        line = await asyncio.wait_for(until_target(), 5)
         await gen.aclose()
-    assert b'"files"' in line and "5_notes/設計メモ.md".encode() in line
+    assert line is not None
