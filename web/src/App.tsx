@@ -103,7 +103,7 @@ export function App() {
               <p>今日のタスク・区分の件数・受信箱などを、M3 でここに並べます。</p>
             </div>
           ) : (
-            <NoteView path={layout.active} key={layout.active} />
+            <NoteView path={layout.active} key={layout.active} onOpen={openFile} />
           )}
         </main>
         {layout.right && <RightSidebar onClose={toggleRight} />}
