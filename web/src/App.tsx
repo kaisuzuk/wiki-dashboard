@@ -28,7 +28,11 @@ export function App() {
   const [mirror, setMirror] = useState<MirrorStatus | null>(null);
 
   useEffect(() => {
-    localStorage.setItem(STORE_KEY, JSON.stringify(layout));
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(layout));
+    } catch {
+      /* 保存できない環境では覚えない */
+    }
   }, [layout]);
 
   const refreshMirror = useCallback(() => api.mirror().then(setMirror, () => undefined), []);
