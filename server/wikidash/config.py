@@ -1,39 +1,66 @@
-"""起動設定。コマンドライン引数 > 環境変数 > 既定値 の順で決める。"""
+"""設定。config.toml を読み、コマンドライン引数で上書きする。"""
 
 from __future__ import annotations
 
 import argparse
 import os
-from dataclasses import dataclass
+import tomllib
+from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STATIC_DIR = REPO_ROOT / "web" / "static"
+DEFAULT_CONFIG = Path(os.environ.get("WIKIDASH_CONFIG", "~/.config/wikidash/config.toml")).expanduser()
 
-DEFAULT_PORT = 8765
-HOST = "127.0.0.1"
+# Wiki の中で扱わないフォルダーとファイル
+DEFAULT_EXCLUDES = ("0_inbox", "99_secrets", ".git", ".obsidian", ".trash", "node_modules")
+
+
+@dataclass(frozen=True)
+class MirrorConfig:
+    target: Path | None = None
+    delay_seconds: float = 180.0
 
 
 @dataclass(frozen=True)
 class Config:
-    wiki_root: Path | None
-    port: int
+    wiki_root: Path
+    port: int = 8765
+    host: str = "127.0.0.1"
     static_dir: Path = STATIC_DIR
-    host: str = HOST
+    excludes: tuple[str, ...] = DEFAULT_EXCLUDES
+    mirror: MirrorConfig = field(default_factory=MirrorConfig)
+    poll: bool = False  # ファイル監視を定期確認にする（Windows 側のフォルダー向け）
 
 
-def parse_args(argv: list[str] | None = None) -> Config:
+def _path(value: str | None) -> Path | None:
+    return Path(value).expanduser().resolve() if value else None
+
+
+def load(argv: list[str] | None = None) -> Config:
     parser = argparse.ArgumentParser(prog="wikidash", description="Wiki ダッシュボード")
-    parser.add_argument("--wiki", default=os.environ.get("WIKIDASH_WIKI"),
-                        help="Wiki のフォルダ（環境変数 WIKIDASH_WIKI）")
-    parser.add_argument("--port", type=int,
-                        default=int(os.environ.get("WIKIDASH_PORT", DEFAULT_PORT)),
-                        help=f"待ち受けポート（環境変数 WIKIDASH_PORT、既定 {DEFAULT_PORT}）")
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="設定ファイル")
+    parser.add_argument("--wiki", help="Wiki のフォルダー（設定ファイルより優先）")
+    parser.add_argument("--port", type=int, help="待ち受けポート")
     args = parser.parse_args(argv)
 
-    wiki_root = None
-    if args.wiki:
-        wiki_root = Path(args.wiki).expanduser().resolve()
-        if not wiki_root.is_dir():
-            parser.error(f"Wiki のフォルダが見つからない: {wiki_root}")
-    return Config(wiki_root=wiki_root, port=args.port)
+    data: dict = {}
+    if args.config.is_file():
+        data = tomllib.loads(args.config.read_text(encoding="utf-8"))
+
+    wiki = _path(args.wiki or data.get("wiki", {}).get("root"))
+    if wiki is None or not wiki.is_dir():
+        parser.error(f"Wiki のフォルダーが見つからない: {wiki}（--wiki か設定ファイルの [wiki] root で指定する）")
+
+    server = data.get("server", {})
+    mirror = data.get("mirror", {})
+    return Config(
+        wiki_root=wiki,
+        port=args.port or int(server.get("port", 8765)),
+        excludes=tuple(data.get("wiki", {}).get("excludes", DEFAULT_EXCLUDES)),
+        mirror=MirrorConfig(
+            target=_path(mirror.get("target")),
+            delay_seconds=float(mirror.get("delay_seconds", 180)),
+        ),
+        poll=bool(data.get("wiki", {}).get("poll", str(wiki).startswith("/mnt/"))),
+    )

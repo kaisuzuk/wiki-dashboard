@@ -1,0 +1,33 @@
+[project]
+name = "wikidash"
+version = "0.1.0"
+description = "Wiki ダッシュボード"
+requires-python = ">=3.12"
+dependencies = [
+  "starlette>=0.41",
+  "uvicorn[standard]>=0.32",
+  "orjson>=3.10",
+  "watchfiles>=1.0",
+]
+
+[project.scripts]
+wikidash = "wikidash.__main__:main"
+
+[dependency-groups]
+dev = [
+  "pytest>=8.3",
+  "pytest-asyncio>=0.24",
+  "httpx2",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["server/wikidash"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

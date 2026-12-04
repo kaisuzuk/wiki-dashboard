@@ -1,88 +1,213 @@
-"""HTTP サーバー本体。API は /api/ 配下、それ以外は web/static を配信する。"""
+"""HTTP サーバー。API は /api/ 配下、それ以外は web/static の画面を配信する。"""
 
 from __future__ import annotations
 
-import json
-import mimetypes
-from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import asyncio
+import contextlib
+import logging
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from typing import Any
+
+import orjson
+from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.requests import Request
+from starlette.responses import FileResponse, Response, StreamingResponse
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import __version__
 from .config import Config
+from .events import Broker
+from .wiki.mirror import Mirror
+from .wiki.store import Conflict, NotFound, PathError, WikiStore
+from .wiki.watch import watch_wiki
 
-# 画面は自前の資源だけを読み込む
+log = logging.getLogger(__name__)
+
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-       "img-src 'self' data:; connect-src 'self'")
+       "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:")
+WRITE_HEADER = "x-wikidash"  # 書き込みに必須。ほかのサイトからは付けられない
 
 
-def make_handler(config: Config) -> type[BaseHTTPRequestHandler]:
-    static_root = config.static_dir.resolve()
+class JSON(Response):
+    media_type = "application/json"
 
-    class Handler(BaseHTTPRequestHandler):
-        server_version = f"wikidash/{__version__}"
+    def render(self, content: Any) -> bytes:
+        return orjson.dumps(content)
 
-        # --- 振り分け ---
-        def do_GET(self) -> None:  # noqa: N802
-            path = urlsplit(self.path).path
-            if path.startswith("/api/"):
-                self._api_get(path)
-            else:
-                self._static(path)
 
-        def _api_get(self, path: str) -> None:
-            if path == "/api/health":
-                self._json(HTTPStatus.OK, {
-                    "status": "ok",
-                    "version": __version__,
-                    "wikiConfigured": config.wiki_root is not None,
-                })
-            else:
-                self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+def err(status: int, code: str, **extra) -> JSON:
+    return JSON({"error": code, **extra}, status_code=status)
 
-        # --- 静的ファイル ---
-        def _static(self, path: str) -> None:
-            rel = unquote(path).lstrip("/") or "index.html"
-            target = (static_root / rel).resolve()
-            if not target.is_relative_to(static_root) or not target.is_file():
-                self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+
+class GuardMiddleware:
+    """書き込みと WebSocket は、自分の画面からの要求だけを受け付ける。"""
+
+    def __init__(self, app: ASGIApp, port: int):
+        self.app = app
+        self.origins = {f"http://localhost:{port}", f"http://127.0.0.1:{port}"}
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] in ("http", "websocket"):
+            headers = {k.decode().lower(): v.decode() for k, v in scope["headers"]}
+            method = scope.get("method", "GET")
+            unsafe = scope["type"] == "websocket" or method not in ("GET", "HEAD", "OPTIONS")
+            origin = headers.get("origin")
+            if scope["type"] == "websocket" and origin not in self.origins:
+                await send({"type": "websocket.close", "code": 1008})
                 return
-            body = target.read_bytes()
-            ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-            if ctype.startswith("text/") or ctype == "application/javascript":
-                ctype += "; charset=utf-8"
-            self._send(HTTPStatus.OK, body, ctype)
-
-        # --- 応答 ---
-        def _json(self, status: HTTPStatus, data: dict) -> None:
-            body = json.dumps(data, ensure_ascii=False).encode("utf-8")
-            self._send(status, body, "application/json; charset=utf-8")
-
-        def _send(self, status: HTTPStatus, body: bytes, ctype: str) -> None:
-            self.send_response(status)
-            self.send_header("Content-Type", ctype)
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Content-Security-Policy", CSP)
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
-
-    return Handler
+            if unsafe and scope["type"] == "http":
+                if (origin and origin not in self.origins) or headers.get(WRITE_HEADER) != "1":
+                    await JSON({"error": "forbidden"}, status_code=403)(scope, receive, send)
+                    return
+        await self.app(scope, receive, send)
 
 
-def make_server(config: Config) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer((config.host, config.port), make_handler(config))
+class SecurityHeaders:
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def wrapped(message):
+            if message["type"] == "http.response.start":
+                headers = message.setdefault("headers", [])
+                headers.append((b"content-security-policy", CSP.encode()))
+                headers.append((b"x-content-type-options", b"nosniff"))
+                headers.append((b"referrer-policy", b"no-referrer"))
+            await send(message)
+
+        await self.app(scope, receive, wrapped)
 
 
-def serve(config: Config) -> None:
-    httpd = make_server(config)
-    host, port = httpd.server_address[:2]
-    print(f"wikidash {__version__}: http://localhost:{port}/  (wiki: {config.wiki_root or '未指定'})")
-    try:
-        httpd.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        httpd.server_close()
+def create_app(config: Config, state_dir: Path | None = None) -> Starlette:
+    store = WikiStore(config.wiki_root, config.excludes)
+    broker = Broker()
+    state_dir = state_dir or Path("~/.local/state/wikidash").expanduser()
+    mirror = (
+        Mirror(config.wiki_root, config.mirror.target, state_dir / "mirror.json",
+               config.mirror.delay_seconds, broker.publish)
+        if config.mirror.target else None
+    )
+    recent_writes: dict[str, str] = {}  # 自分で書いたファイルの hash（変更通知で区別する）
+
+    def on_changes(items: list[dict]) -> None:
+        for it in items:
+            try:
+                h = store.current_hash(it["path"]) if it["kind"] != "deleted" else None
+            except (PathError, OSError):
+                h = None
+            it["hash"] = h
+            it["self"] = h is not None and recent_writes.pop(it["path"], None) == h
+        broker.publish({"type": "files", "changes": items})
+        if mirror:
+            mirror.schedule()
+
+    # --- API ---
+    async def health(_: Request) -> Response:
+        return JSON({"status": "ok", "version": __version__, "wiki": config.wiki_root.name,
+                     "mirror": mirror is not None})
+
+    async def tree(request: Request) -> Response:
+        rel = request.query_params.get("dir", "")
+        try:
+            entries = await asyncio.to_thread(store.list_dir, rel)
+        except PathError:
+            return err(400, "bad_path")
+        except NotFound:
+            return err(404, "not_found")
+        return JSON({"dir": rel, "entries": [e.__dict__ for e in entries]})
+
+    async def read_file(request: Request) -> Response:
+        rel = request.query_params.get("path", "")
+        try:
+            f = await asyncio.to_thread(store.read, rel)
+        except PathError:
+            return err(400, "bad_path")
+        except NotFound:
+            return err(404, "not_found")
+        return JSON({"path": f.path, "text": f.text, "hash": f.hash, "mtime": f.mtime})
+
+    async def write_file(request: Request) -> Response:
+        body = orjson.loads(await request.body())
+        rel, text, base = body.get("path", ""), body.get("text"), body.get("baseHash")
+        if not isinstance(text, str):
+            return err(400, "bad_body")
+        try:
+            f = await asyncio.to_thread(store.write, rel, text, base)
+        except PathError:
+            return err(400, "bad_path")
+        except Conflict as c:
+            return err(409, "conflict", currentHash=c.current_hash)
+        recent_writes[rel] = f.hash
+        return JSON({"path": f.path, "hash": f.hash, "mtime": f.mtime})
+
+    async def events(_: Request) -> Response:
+        return StreamingResponse(broker.stream(), media_type="text/event-stream",
+                                 headers={"cache-control": "no-store", "x-accel-buffering": "no"})
+
+    async def mirror_status(_: Request) -> Response:
+        return JSON(mirror.status() if mirror else {"target": None})
+
+    async def mirror_run(_: Request) -> Response:
+        if not mirror:
+            return err(400, "mirror_disabled")
+        result = await mirror.run()
+        return JSON(result.as_dict(), status_code=200 if result.ok else 409)
+
+    async def index(_: Request) -> Response:
+        page = config.static_dir / "index.html"
+        if not page.is_file():
+            return Response("画面がビルドされていない（web で npm run build）", status_code=503,
+                            media_type="text/plain; charset=utf-8")
+        return FileResponse(page, headers={"cache-control": "no-cache"})
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app):
+        stop = asyncio.Event()
+        task = asyncio.create_task(watch_wiki(store, on_changes, stop, poll=config.poll))
+        log.info("wiki: %s (poll=%s) mirror: %s", config.wiki_root, config.poll, config.mirror.target)
+        try:
+            yield
+        finally:
+            stop.set()
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+            if mirror and mirror._timer:  # 終了前に写しを済ませる
+                mirror._timer.cancel()
+                with contextlib.suppress(Exception):
+                    await mirror.run()
+
+    routes = [
+        Route("/api/health", health),
+        Route("/api/tree", tree),
+        Route("/api/file", read_file, methods=["GET"]),
+        Route("/api/file", write_file, methods=["PUT"]),
+        Route("/api/events", events),
+        Route("/api/mirror", mirror_status, methods=["GET"]),
+        Route("/api/mirror/run", mirror_run, methods=["POST"]),
+        Route("/", index),
+    ]
+    if (config.static_dir / "assets").is_dir():
+        routes.append(Mount("/assets", StaticFiles(directory=config.static_dir / "assets")))
+
+    app = Starlette(
+        routes=routes,
+        lifespan=lifespan,
+        middleware=[
+            Middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"]),
+            Middleware(GuardMiddleware, port=config.port),
+            Middleware(SecurityHeaders),
+        ],
+    )
+    app.state.store = store
+    app.state.broker = broker
+    app.state.mirror = mirror
+    return app

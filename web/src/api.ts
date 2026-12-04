@@ -1,0 +1,46 @@
+export type Entry = { name: string; path: string; kind: "dir" | "file" };
+export type FileData = { path: string; text: string; hash: string; mtime: number };
+export type FileChange = { kind: "added" | "modified" | "deleted"; path: string; hash: string | null; self: boolean };
+export type MirrorEvent = { type: "mirror"; at: number; copied: string[]; deleted: string[]; conflicts: string[] };
+export type ServerEvent = { type: "files"; changes: FileChange[] } | MirrorEvent;
+export type MirrorStatus = { target: string | null; lastSync?: number | null; pending?: boolean; conflicts?: string[] };
+
+const WRITE_HEADERS = { "content-type": "application/json", "x-wikidash": "1" };
+
+export class ConflictError extends Error {
+  constructor(public currentHash: string | null) {
+    super("conflict");
+  }
+}
+
+async function json<T>(res: Response): Promise<T> {
+  if (!res.ok) throw new Error(`${res.status} ${res.url}`);
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  health: () => fetch("/api/health").then(json<{ status: string; version: string; wiki: string; mirror: boolean }>),
+  tree: (dir = "") =>
+    fetch(`/api/tree?dir=${encodeURIComponent(dir)}`).then(json<{ dir: string; entries: Entry[] }>),
+  read: (path: string) => fetch(`/api/file?path=${encodeURIComponent(path)}`).then(json<FileData>),
+  async write(path: string, text: string, baseHash: string | null) {
+    const res = await fetch("/api/file", {
+      method: "PUT",
+      headers: WRITE_HEADERS,
+      body: JSON.stringify({ path, text, baseHash }),
+    });
+    if (res.status === 409) throw new ConflictError((await res.json()).currentHash);
+    return json<{ path: string; hash: string; mtime: number }>(res);
+  },
+  mirror: () => fetch("/api/mirror").then(json<MirrorStatus>),
+  runMirror: () => fetch("/api/mirror/run", { method: "POST", headers: WRITE_HEADERS }),
+};
+
+export function parentDir(path: string): string {
+  const i = path.lastIndexOf("/");
+  return i < 0 ? "" : path.slice(0, i);
+}
+
+export function baseName(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1);
+}

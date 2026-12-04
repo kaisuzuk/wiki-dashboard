@@ -1,54 +1,67 @@
-import json
-import threading
-import unittest
-import urllib.error
-import urllib.request
+import asyncio
 
-from server.wikidash.app import make_server
-from server.wikidash.config import Config
+import pytest
+from starlette.testclient import TestClient
 
+from wikidash.app import create_app
+from wikidash.config import Config, MirrorConfig
 
-class AppTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.httpd = make_server(Config(wiki_root=None, port=0))
-        cls.base = f"http://127.0.0.1:{cls.httpd.server_address[1]}"
-        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.httpd.shutdown()
-        cls.httpd.server_close()
-
-    def get(self, path):
-        try:
-            with urllib.request.urlopen(self.base + path) as res:
-                return res.status, res.headers, res.read()
-        except urllib.error.HTTPError as e:
-            return e.code, e.headers, e.read()
-
-    def test_health(self):
-        status, _, body = self.get("/api/health")
-        self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)["status"], "ok")
-
-    def test_index(self):
-        status, headers, body = self.get("/")
-        self.assertEqual(status, 200)
-        self.assertIn("text/html", headers["Content-Type"])
-        self.assertIn("default-src 'self'", headers["Content-Security-Policy"])
-        self.assertIn("Wiki ダッシュボード", body.decode("utf-8"))
-
-    def test_path_traversal(self):
-        status, _, _ = self.get("/../../README.md")
-        self.assertEqual(status, 404)
-        status, _, _ = self.get("/%2e%2e/%2e%2e/README.md")
-        self.assertEqual(status, 404)
-
-    def test_unknown_api(self):
-        status, _, _ = self.get("/api/nothing")
-        self.assertEqual(status, 404)
+W = {"x-wikidash": "1"}
 
 
-if __name__ == "__main__":
-    unittest.main()
+@pytest.fixture
+def client(wiki, tmp_path):
+    cfg = Config(wiki_root=wiki, port=8765, mirror=MirrorConfig(target=tmp_path / "od", delay_seconds=0.2))
+    with TestClient(create_app(cfg, state_dir=tmp_path / "state"), base_url="http://localhost:8765") as c:
+        yield c
+
+
+def test_health(client):
+    r = client.get("/api/health")
+    assert r.status_code == 200 and r.json()["status"] == "ok"
+    assert "default-src 'self'" in r.headers["content-security-policy"]
+
+
+def test_tree(client):
+    names = [e["name"] for e in client.get("/api/tree").json()["entries"]]
+    assert "1_daily" in names and "99_secrets" not in names
+    assert client.get("/api/tree", params={"dir": "../"}).status_code == 400
+
+
+def test_read_and_write(client):
+    f = client.get("/api/file", params={"path": "5_notes/設計メモ.md"}).json()
+    r = client.put("/api/file", json={"path": f["path"], "text": "新しい本文\n", "baseHash": f["hash"]}, headers=W)
+    assert r.status_code == 200
+    stale = client.put("/api/file", json={"path": f["path"], "text": "古い版から\n", "baseHash": f["hash"]}, headers=W)
+    assert stale.status_code == 409 and stale.json()["currentHash"] == r.json()["hash"]
+
+
+def test_write_requires_header_and_same_origin(client):
+    body = {"path": "5_notes/x.md", "text": "x", "baseHash": None}
+    assert client.put("/api/file", json=body).status_code == 403
+    assert client.put("/api/file", json=body, headers={**W, "origin": "https://evil.example"}).status_code == 403
+    assert client.put("/api/file", json=body, headers={**W, "origin": "http://localhost:8765"}).status_code == 200
+
+
+def test_rejects_foreign_host(client):
+    assert client.get("/api/health", headers={"host": "evil.example"}).status_code == 400
+
+
+def test_mirror_run(client, tmp_path):
+    r = client.post("/api/mirror/run", headers=W)
+    assert r.status_code == 200
+    assert (tmp_path / "od" / "1_daily/2026-W49/2026-12-04.md").is_file()
+
+
+async def test_change_events_reach_subscribers(wiki, tmp_path):
+    cfg = Config(wiki_root=wiki, port=8765)
+    app = create_app(cfg, state_dir=tmp_path / "state")
+    broker = app.state.broker
+    async with app.router.lifespan_context(app):
+        gen = broker.stream()
+        assert (await anext(gen)).startswith(b"retry")
+        await asyncio.sleep(0.3)
+        (wiki / "5_notes/設計メモ.md").write_text("外部の変更\n", encoding="utf-8")
+        line = await asyncio.wait_for(anext(gen), 5)
+        await gen.aclose()
+    assert b'"files"' in line and "5_notes/設計メモ.md".encode() in line

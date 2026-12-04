@@ -1,0 +1,18 @@
+# ~/.config/wikidash/config.toml にコピーして使う
+
+[wiki]
+# Wiki 本体（WSL 側）
+root = "~/wiki"
+# 扱わないフォルダー
+excludes = ["0_inbox", "99_secrets", ".git", ".obsidian", ".trash", "node_modules"]
+# Windows 側のフォルダーを直接指すときだけ true（変更の検知を定期確認にする）
+# poll = false
+
+[server]
+port = 8765
+
+[mirror]
+# OneDrive の Wiki フォルダー（一方向に写す先）。写さないときは行ごと消す
+target = "/mnt/c/Users/<ユーザー名>/Desktop/workspace/wiki"
+# 最後の変更から写すまでの秒数
+delay_seconds = 180

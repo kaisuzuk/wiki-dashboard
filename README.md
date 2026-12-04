@@ -1,51 +1,64 @@
 # Wiki ダッシュボード
 
-Wiki（Markdown）を起点に、AIとの協働・タスク管理・記録・情報の集約を1画面で行う自分専用ダッシュボード。
+Wiki（Markdown）を起点に、AI との協働・タスク管理・記録・情報の集約を1画面で行う自分専用ダッシュボード。
 
 ## 構成
 
 | パス | 内容 |
 |---|---|
-| `server/wikidash/` | Python サーバー（標準ライブラリのみ） |
-| `web/static/` | 画面（HTML/CSS/JS）。サーバーがそのまま配信する |
-| `tests/` | サーバーのテスト（`unittest`） |
-| `scripts/` | 受け渡し用バンドル作成など |
-| `docs/` | 設計メモ |
+| `server/wikidash/` | サーバー（Starlette ＋ uvicorn） |
+| `web/src/` | 画面のソース（TypeScript ＋ Preact） |
+| `web/static/` | 画面のビルド結果。サーバーがそのまま配信する（コミットする） |
+| `tests/` | サーバーのテストと、架空のサンプル Wiki（`tests/fixtures/wiki/`） |
+| `scripts/check.sh` | 取り込み後の確認（依存パッケージ・テスト・起動） |
 
-Wiki のデータはこのリポジトリに含めない。起動時に Wiki のフォルダを指定する。
+## 会社PCでの準備（初回）
 
-## 動作環境
-
-- サーバー：WSL の Python 3.12 以上（追加パッケージなし）
-- 画面：Windows のブラウザ（外部 CDN に依存しない）
+1. uv を入れる：`curl -LsSf https://astral.sh/uv/install.sh | sh`
+2. リポジトリを WSL のホームに取得する：`git clone https://github.com/kaisuzuk/wiki-dashboard ~/wiki-dashboard`
+3. Wiki 本体を WSL のホームに写す（OneDrive 側は以後、読むだけにする）
+   ```bash
+   rsync -a "/mnt/c/Users/<ユーザー名>/Desktop/workspace/wiki/" ~/wiki/
+   ```
+   rsync がなければ `sudo apt install rsync`。
+4. 設定を置く：`mkdir -p ~/.config/wikidash && cp config.example.toml ~/.config/wikidash/config.toml` を実行し、パスを書き換える
+5. 確認する：`scripts/check.sh`
 
 ## 起動
 
 ```bash
-python3 -m server.wikidash --wiki /path/to/wiki --port 8765
+cd ~/wiki-dashboard
+uv run wikidash
 ```
 
-ブラウザで `http://localhost:8765/` を開く。`/api/health` で動作確認できる。
+ブラウザで `http://localhost:8765/` を開く。
 
-既定値は環境変数でも指定できる：`WIKIDASH_WIKI`、`WIKIDASH_PORT`。
-サーバーは `127.0.0.1` にだけ待ち受ける。
-
-## テスト
+## 更新の取り込み
 
 ```bash
-python3 -m unittest discover -s tests -t .
+cd ~/wiki-dashboard && git pull && scripts/check.sh
 ```
 
-## 開発の流れ
+## OneDrive への写し
 
-- 開発端末で実装し、`scripts/make_bundle.sh` で Git バンドルを作って会社PCへ渡す。
-- 会社PCでの取り込み：
-  - 初回：`git clone wiki-dashboard.bundle wiki-dashboard`
-  - 2回目以降：`git pull /path/to/wiki-dashboard.bundle main`
-- 会社PCでは、AI はコミットしない。
+- Wiki 本体の変更は、最後の変更から `delay_seconds` 秒後に OneDrive のフォルダーへ一方向に写す。サーバーを止めるときにも写す。
+- 写すのは変わったファイルだけ。`.git` は写さない。
+- OneDrive 側にだけ新しい変更があるファイルを見つけたら、何も写さずにステータスバーで知らせる。
+- ステータスバーの「OneDrive」を押すと、すぐに写す。
+
+## 開発（開発端末）
+
+```bash
+uv sync                       # Python の依存パッケージ
+cd web && npm install         # 画面の依存パッケージ
+npm run dev                   # 画面の開発サーバー（http://localhost:5173、API はサーバーへ中継）
+npm run build                 # web/static にビルドする（コミット前に必ず実行）
+uv run pytest -q              # テスト
+```
 
 ## 守ること
 
 - 個人情報・個人を特定する情報は AI に処理させない（匿名化した値を使う）。
 - 認証情報・トークンはリポジトリ・Wiki・チャットに書かない。
-- Git の履歴と AI の編集記録は Wiki の外に置く。
+- Git の履歴と AI の編集記録は Wiki（OneDrive への写し）の外に置く。
+- 会社PCでは、AI はコミットしない。
