@@ -22,7 +22,8 @@ import {
 import { OutlookPanel } from "./OutlookPanel";
 import { Timeline } from "./Timeline";
 
-type Props = { onClose: () => void; onOpen: (path: string) => void; activePath: string | null };
+type Prefill = { title: string; related: string; at: number };
+type Props = { onClose: () => void; onOpen: (path: string) => void; activePath: string | null; prefill?: Prefill | null };
 type Paused = StartInput & { at: string };
 type Ending = { pause: boolean; progress: string; remaining: string };
 type Option = { path: string; label: string };
@@ -61,7 +62,7 @@ async function loadOptions(): Promise<Option[]> {
 const duration = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}時間${m % 60}分` : `${m}分`);
 
 /** 今日の時間：作業記録の開始・終了・中断（F-38）と、予定・実績のタイムライン（F-39）。 */
-export function RightSidebar({ onClose, onOpen, activePath }: Props) {
+export function RightSidebar({ onClose, onOpen, activePath, prefill }: Props) {
   const [now, setNow] = useState(() => new Date());
   const [offset, setOffset] = useState(0); // 表示する日（今日からの日数）
   const [today, setToday] = useState<FileData | null>(null);
@@ -90,6 +91,15 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
   useEffect(() => {
     if (relatable(activePath)) setRelated(activePath);
   }, [activePath]);
+
+  // ホームのタスクの ▶ から来たら、作業名と関連を入れて開始を待つ
+  useEffect(() => {
+    if (!prefill) return;
+    setTitle(prefill.title);
+    setMeeting(false);
+    setRelated(prefill.related);
+    setTimeout(() => titleRef.current?.focus(), 0);
+  }, [prefill?.at]);
 
   const path = dailyPath(now);
   const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
@@ -194,7 +204,8 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
     const end = b.end ? toMin(b.end) : offset === 0 ? nowMin : toMin(b.start);
     total[b.meeting ? "meeting" : "work"] += Math.max(0, end - toMin(b.start));
   }
-  const relatedOptions = relatable(activePath) && !options.some((o) => o.path === activePath) ? [{ path: activePath, label: label(activePath) }, ...options] : options;
+  const extra = [activePath, related].filter((p, i, a): p is string => relatable(p) && a.indexOf(p) === i && !options.some((o) => o.path === p));
+  const relatedOptions = [...extra.map((p) => ({ path: p, label: label(p) })), ...options];
 
   return (
     <aside class="right">

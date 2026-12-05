@@ -89,3 +89,13 @@ async def test_change_events_reach_subscribers(wiki, tmp_path):
         line = await asyncio.wait_for(until_target(), 5)
         await gen.aclose()
     assert line is not None
+
+
+def test_home_files(client):
+    files = {f["path"] for f in client.get("/api/home", params={"since": "2026-12-04"}).json()["files"]}
+    assert "3_tasks/検索APIの改修.md" in files
+    assert "2_projects/サンプル案件A/README.md" in files
+    assert "2_projects/サンプル案件A/経緯.md" not in files
+    assert "1_daily/2026-W49/2026-12-04.md" in files
+    assert "1_daily/2026-W49/2026-12-03.md" not in files
+    assert not any(p.startswith(("99_secrets", "5_notes", "1_daily/Weekly")) for p in files)

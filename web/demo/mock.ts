@@ -179,6 +179,14 @@ function install() {
         scheduleMirror();
         return respond({ path: b.path, hash: hash(b.text), mtime: Date.now() / 1000 });
       }
+      case "GET /api/home": {
+        const since = q.get("since") ?? "";
+        const pick = (p: string) =>
+          p.startsWith("3_tasks/") ||
+          /^2_projects\/[^/]+(\.md|\/README\.md)$/i.test(p) ||
+          (p.startsWith("1_daily/") && (/(\d{4}-\d{2}-\d{2})\.md$/.exec(p)?.[1] ?? "") >= since);
+        return respond({ files: [...files].filter(([p]) => p.endsWith(".md") && pick(p)).map(([path, f]) => ({ path, text: f.text, mtime: f.mtime })) });
+      }
       case "GET /api/outlook":
         return respond(outlook);
       case "PUT /api/outlook/token":

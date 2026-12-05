@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "preact/hooks";
 import { api, baseName, type MirrorStatus } from "./api";
 import { events } from "./events";
 import { Explorer } from "./components/Explorer";
+import { Home } from "./components/Home";
+import type { Item } from "./home";
 import { NoteView } from "./components/NoteView";
 import { RightSidebar } from "./components/RightSidebar";
 import { StatusBar } from "./components/StatusBar";
@@ -26,6 +28,7 @@ export function App() {
   const [connected, setConnected] = useState(events.connected);
   const [wiki, setWiki] = useState("");
   const [mirror, setMirror] = useState<MirrorStatus | null>(null);
+  const [prefill, setPrefill] = useState<{ title: string; related: string; at: number } | null>(null);
 
   useEffect(() => {
     try {
@@ -65,6 +68,12 @@ export function App() {
       return { ...l, tabs, active };
     });
 
+  /** ホームのタスクの ▶：右サイドバーを開き、作業名と関連を入れる */
+  const startTask = (item: Item) => {
+    setLayout((l) => ({ ...l, right: true }));
+    setPrefill({ title: item.title, related: item.path, at: Date.now() });
+  };
+
   const toggleRight = () => setLayout((l) => ({ ...l, right: !l.right }));
 
   return (
@@ -98,15 +107,12 @@ export function App() {
         <Explorer activePath={layout.active === HOME ? null : layout.active} onOpen={openFile} />
         <main class="main">
           {layout.active === HOME ? (
-            <div class="home-empty">
-              <h1>ホーム</h1>
-              <p>今日のタスク・区分の件数・受信箱などを、M3 でここに並べます。</p>
-            </div>
+            <Home onOpen={openFile} onStart={startTask} />
           ) : (
             <NoteView path={layout.active} key={layout.active} onOpen={openFile} />
           )}
         </main>
-        {layout.right && <RightSidebar onClose={toggleRight} onOpen={openFile} activePath={layout.active === HOME ? null : layout.active} />}
+        {layout.right && <RightSidebar prefill={prefill} onClose={toggleRight} onOpen={openFile} activePath={layout.active === HOME ? null : layout.active} />}
       </div>
       <StatusBar connected={connected} wiki={wiki} mirror={mirror} onRunMirror={() => api.runMirror().then(refreshMirror)} />
     </div>

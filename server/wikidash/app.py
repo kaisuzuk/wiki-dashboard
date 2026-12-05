@@ -22,6 +22,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from . import __version__
 from .config import Config
 from .events import Broker
+from .home import collect as collect_home
 from .outlook import Event, Outlook, demo_fetch, graph_fetch, merge_plan
 from .wiki.mirror import Mirror
 from .wiki.store import Conflict, NotFound, PathError, WikiStore
@@ -212,6 +213,13 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         result = await mirror.run()
         return JSON(result.as_dict(), status_code=200 if result.ok else 409)
 
+    async def home(request: Request) -> Response:
+        try:
+            since = dt.date.fromisoformat(request.query_params.get("since", ""))
+        except ValueError:
+            since = dt.date.today() - dt.timedelta(days=60)
+        return JSON({"files": await asyncio.to_thread(collect_home, store, since)})
+
     async def outlook_status(_: Request) -> Response:
         return JSON({**outlook.status(), "demo": config.outlook_demo})
 
@@ -265,6 +273,7 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         Route("/api/events", events),
         Route("/api/mirror", mirror_status, methods=["GET"]),
         Route("/api/mirror/run", mirror_run, methods=["POST"]),
+        Route("/api/home", home, methods=["GET"]),
         Route("/api/outlook", outlook_status, methods=["GET"]),
         Route("/api/outlook/token", outlook_token, methods=["PUT"]),
         Route("/api/outlook/token", outlook_clear, methods=["DELETE"]),

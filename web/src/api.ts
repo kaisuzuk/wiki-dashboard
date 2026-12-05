@@ -41,6 +41,9 @@ export const api = {
   },
   /** 画像の URL。デモではブラウザ内のデータに差し替える */
   rawUrl: (path: string) => `/api/raw?path=${encodeURIComponent(path)}`,
+  /** ホームの集計に使うタスク・案件と、since 以降の Daily */
+  home: (since: string) =>
+    fetch(`/api/home?since=${encodeURIComponent(since)}`).then(json<{ files: { path: string; text: string; mtime: number }[] }>),
   outlook: () => fetch("/api/outlook").then(json<OutlookStatus>),
   outlookToken: (token: string) =>
     fetch("/api/outlook/token", { method: "PUT", headers: WRITE_HEADERS, body: JSON.stringify({ token }) }).then(json<OutlookStatus>),

@@ -17,8 +17,8 @@ def test_list_root_excludes_hidden_folders(store):
 
 def test_list_subdir_dirs_first(store):
     entries = store.list_dir("1_daily")
-    assert [e.kind for e in entries] == ["dir", "dir"]
-    assert entries[0].path == "1_daily/2026-W49"
+    assert [e.kind for e in entries] == ["dir", "dir", "dir"]
+    assert entries[0].path == "1_daily/2026-W47"
 
 
 @pytest.mark.parametrize("bad", ["../x.md", "/etc/passwd", "99_secrets/README.md", "0_inbox/inbox.md", ".git/config"])
