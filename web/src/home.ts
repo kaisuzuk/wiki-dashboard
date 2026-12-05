@@ -320,7 +320,7 @@ export function triage(items: Item[], today: string): Triage {
   for (const e of sec.stalled) add(e, e.note, 1);
   for (const e of sec.check) add(e, e.note, 2);
   const attention = [...reasons.values()]
-    .sort((a, b) => a.rank - b.rank || a.item.title.localeCompare(b.item.title))
+    .sort((a, b) => a.rank - b.rank || (a.item.due ?? "9999").localeCompare(b.item.due ?? "9999") || a.item.title.localeCompare(b.item.title))
     .map((r) => ({ item: r.item, note: r.why.join("、"), warn: true }));
   const flagged = new Set(reasons.keys());
 

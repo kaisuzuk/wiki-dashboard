@@ -50,58 +50,67 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 
 .main { flex: 1; min-width: 0; overflow: auto; position: relative; }
 
-/* ホーム：今日やる／先に片づける／この先。色は「操作＝青」「注意＝橙」の2つだけ */
-.home { --attn: #b4540a; --attn-bg: #fdf5ec; --attn-line: #f0d2b4; --late: #b42318; padding: 20px 28px 28px; display: flex; flex-direction: column; gap: 18px; max-width: 1040px; }
-.home-head { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
-.home-date { font-size: 26px; font-weight: 700; margin: 0; letter-spacing: 0.02em; }
-.home-dow { font-size: 18px; color: var(--sub); font-weight: 500; }
-.home-summary { margin: 0; font-size: 15px; color: var(--ink); flex: 1; }
-.home-later { margin: 6px 0 0; font-size: 12px; color: #98a2b3; }
-.rules-btn { font-size: 12px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--sub); }
+/* ホーム：1画面に収める。色は「操作＝青」「注意＝橙」の2つだけ */
+.home { container-type: size; --attn: #b4540a; --attn-bg: #fdf5ec; --attn-line: #f0d2b4; --late: #b42318; height: 100%; min-height: 520px; padding: 16px 24px 18px; display: flex; flex-direction: column; gap: 14px; }
+.home-head { display: flex; align-items: baseline; gap: 16px; flex: none; }
+.home-date { font-size: 24px; font-weight: 700; margin: 0; letter-spacing: 0.02em; white-space: nowrap; }
+.home-dow { font-size: 17px; color: var(--sub); font-weight: 500; }
+.home-summary { margin: 0; font-size: 15px; color: var(--ink); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-later { font-size: 12px; color: #98a2b3; white-space: nowrap; cursor: help; }
+.rules-btn { font-size: 12px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--sub); white-space: nowrap; }
 .rules-btn.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
-.rule { font-size: 12px; color: var(--sub); background: var(--pane); border-radius: 6px; padding: 6px 8px 6px 22px; margin: 0 0 8px; }
+.rule { font-size: 12px; color: var(--sub); background: var(--pane); border-radius: 6px; padding: 6px 8px 6px 22px; margin: 0 0 6px; flex: none; height: 58px; overflow: auto; box-sizing: border-box; }
 
-.block h2 { font-size: 15px; margin: 0 0 6px; display: flex; align-items: baseline; gap: 8px; }
+.board { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 16px; }
+.board-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 22px; }
+.board-col { min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 18px; align-items: stretch; }
+.board-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; align-items: start; }
+.block { display: flex; flex-direction: column; }
+.block h2 { font-size: 15px; height: 26px; margin: 0 0 4px; display: flex; align-items: center; gap: 8px; flex: none; white-space: nowrap; overflow: hidden; }
 .block h2 .n { font-size: 13px; font-weight: 500; color: var(--sub); font-variant-numeric: tabular-nums; }
-.block.attention { background: var(--attn-bg); border: 1px solid var(--attn-line); border-radius: 10px; padding: 12px 16px 6px; }
+.block h2 .fold { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--accent); }
+.block.attention { background: var(--attn-bg); border: 1px solid var(--attn-line); border-radius: 10px; padding: 8px 14px 8px; }
 .block.attention h2 { color: var(--attn); }
-.board { display: flex; flex-direction: column; gap: 26px; }
-.board-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; }
+.week-block { flex: none; }
 
-/* 1件の行：どこでも同じ形 */
+/* 1件の行：どこでも同じ形（1行・高さ固定。Home.tsx の ROW_H と合わせる） */
 .rows { list-style: none; margin: 0; padding: 0; }
-.row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid #edf0f4; }
+.rows.all { overflow: auto; }
+.row { height: 34px; display: flex; align-items: center; gap: 10px; border-top: 1px solid #edf0f4; }
 .row:first-child { border-top: 0; }
 .attention .row { border-top-color: var(--attn-line); }
-.row-main { flex: 1; min-width: 0; }
-.row-title { display: block; max-width: 100%; text-align: left; font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-title { flex: 0 1 auto; min-width: 0; text-align: left; font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-title:hover { color: var(--accent); text-decoration: underline; }
-.row-note { font-size: 12px; color: var(--sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
+.row-note { flex: 1 1 0; min-width: 0; text-align: right; font-size: 12px; color: var(--sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-note.warn { color: var(--attn); }
-.rows.big .row { padding: 11px 0; }
-.rows.big .row-title { font-size: 16px; }
+.row .task-start { width: 24px; height: 24px; }
+.task-start-space { width: 24px; flex: none; }
 .row.done .row-title { color: var(--sub); text-decoration: line-through; }
-.meter { width: 88px; height: 6px; border-radius: 3px; background: #e6eaf0; overflow: hidden; flex: none; }
+.row.more button { font-size: 13px; color: var(--accent); }
+.row.more button:hover { text-decoration: underline; }
+.meter { width: 64px; height: 6px; border-radius: 3px; background: #e6eaf0; overflow: hidden; flex: none; }
 .meter > span { display: block; height: 100%; background: var(--ok); }
-.meter-n { font-size: 12px; color: var(--sub); width: 32px; text-align: right; font-variant-numeric: tabular-nums; }
+.meter-n { font-size: 12px; color: var(--sub); width: 30px; text-align: right; font-variant-numeric: tabular-nums; flex: none; }
 
-/* この先の期限の帯 */
+/* この先の期限の帯（1日に2件まで、残りは件数） */
 .week { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #fff; }
-.week-col { min-height: 84px; padding: 6px 6px 8px; border-left: 1px solid #edf0f4; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.week-col { height: 100px; padding: 5px 6px 6px; border-left: 1px solid #edf0f4; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .week-col:first-child { border-left: 0; }
 .week-col.off { background: #fafbfc; }
 .week-col.late { background: #fdf1ef; }
 .week-col.today { background: #f2f6ff; }
-.week-head { display: flex; align-items: baseline; gap: 4px; font-size: 12px; color: var(--sub); padding-bottom: 2px; }
+.week-head { display: flex; align-items: baseline; gap: 4px; font-size: 12px; color: var(--sub); }
 .week-head b { font-size: 14px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.week-n { margin-left: auto; font-size: 11px; }
 .week-col.today .week-head b { color: var(--accent); }
 .week-col.late .week-head b { color: var(--late); }
-.week-item { font-size: 12px; text-align: left; background: #fff; border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.35; word-break: break-all; max-height: calc(2.7em + 8px); flex: none; }
+.week-item { flex: none; font-size: 12px; text-align: left; background: #fff; border: 1px solid var(--line); border-radius: 5px; padding: 2px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .week-item:hover { border-color: var(--accent); color: var(--accent); }
 .week-col.late .week-item { border-color: #f1c4bd; color: var(--late); }
-
+.week-more { font-size: 11px; color: var(--sub); padding-left: 2px; cursor: help; }
 
 .empty { color: var(--sub); font-size: 13px; margin: 4px 0; }
+.block .empty { height: 26px; margin: 0; display: flex; align-items: center; }
 .warn { color: var(--warn); }
 .ok { color: var(--ok); }
 .task-start { width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--accent); color: var(--accent); font-size: 11px; flex: none; }
@@ -266,3 +275,13 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .conflict-label { font-size: 12px; font-weight: 700; color: var(--sub); margin-bottom: 4px; }
 .conflict pre { margin: 0; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 8px; font-size: 12.5px; white-space: pre-wrap; max-height: 240px; overflow: auto; }
 .conflict-bar { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+
+/* ホームが狭いとき（左右のサイドバーを開いた小さい画面）：帯は件数だけにし、2列を同じ幅にする */
+@container (max-width: 760px) {
+  .week-item, .week-more { display: none; }
+  .week-col { height: auto; min-height: 48px; }
+  .week-head { flex-wrap: wrap; white-space: nowrap; }
+  .week-n { margin-left: 0; width: 100%; }
+  .board-main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+  .home-later { display: none; }
+}
