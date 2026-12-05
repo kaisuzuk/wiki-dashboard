@@ -178,3 +178,45 @@ export function startEntry(text: string, time: string, input: StartInput): strin
   if (rest.length === 0 && out[out.length - 1] !== "") out.push("");
   return out.join("\n");
 }
+
+// --- 予定 ---
+
+export type PlanItem = { start: string; end: string | null; title: string; outlook: boolean };
+
+const PLAN_LINE = /^[-*] (\d{1,2}:\d{2})(?:\s*[〜~]\s*(\d{1,2}:\d{2}))?\s+(.+?)\s*$/;
+const OUTLOOK = /\s*（Outlook）$/;
+
+/** 「## 予定」節の `- HH:MM〜HH:MM タイトル` を読む。時刻のない行は飛ばす。 */
+export function parsePlan(text: string): PlanItem[] {
+  const lines = text.split("\n");
+  const start = lines.findIndex((l) => l.trim() === "## 予定");
+  if (start < 0) return [];
+  const items: PlanItem[] = [];
+  for (let i = start + 1; i < lines.length && !/^## /.test(lines[i]); i++) {
+    const m = PLAN_LINE.exec(lines[i]);
+    if (!m) continue;
+    items.push({ start: m[1], end: m[2] ?? null, title: m[3].replace(OUTLOOK, ""), outlook: OUTLOOK.test(m[3]) });
+  }
+  return items.sort((a, b) => toMin(a.start) - toMin(b.start));
+}
+
+// --- 時刻 ---
+
+export function toMin(t: string): number {
+  const [h, m] = t.split(":").map(Number);
+  return h * 60 + m;
+}
+
+export function fromMin(m: number): string {
+  const c = Math.max(0, Math.min(24 * 60 - 1, Math.round(m)));
+  return `${pad(Math.floor(c / 60))}:${pad(c % 60)}`;
+}
+
+/** 時間ブロックの開始・終了時刻を書き換える。ブロックは元の開始・終了・作業名で探す。 */
+export function retime(text: string, target: { start: string; end: string | null; title: string }, start: string, end: string | null): string {
+  const b = parseLog(text).find((x) => x.start === target.start && x.end === target.end && x.title === target.title);
+  if (!b) throw new Error("ブロックが見つかりません");
+  const lines = text.split("\n");
+  lines[b.line] = `### ${start}〜${end ?? ""} ${b.title}`;
+  return lines.join("\n");
+}

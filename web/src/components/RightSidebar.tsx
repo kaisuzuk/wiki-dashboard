@@ -1,13 +1,13 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { api, ConflictError, type FileData } from "../api";
 import { events } from "../events";
-import { dailyPath, hhmm, newDaily, parseLog, relatedLink, running, startEntry, stopEntry, ymd, type StartInput, type StopInput } from "../worklog";
+import { dailyPath, hhmm, newDaily, parseLog, parsePlan, relatedLink, retime, running, startEntry, stopEntry, ymd, type LogBlock, type PlanItem, type StartInput, type StopInput } from "../worklog";
+import { Timeline } from "./Timeline";
 
 type Props = { onClose: () => void; onOpen: (path: string) => void; activePath: string | null };
 type Paused = StartInput & { at: string };
 type Ending = { pause: boolean; progress: string; remaining: string };
 
-const HOURS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
 const PAUSED_KEY = "wikidash.paused";
 const TEMPLATE = "_templates/daily.md";
 
@@ -39,6 +39,9 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
   const [paused, setPaused] = useState<Paused[]>(loadPaused);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [next, setNext] = useState<PlanItem | null>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 30_000);
@@ -46,7 +49,7 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
   }, []);
 
   const path = dailyPath(now);
-  const load = () => api.readOrNull(path).then(setFile, () => setError("Daily を読み込めませんでした"));
+  const load = () => api.readOrNull(path).then((f) => (setFile(f), setLoaded(true)), () => setError("Daily を読み込めませんでした"));
 
   useEffect(() => {
     load();
@@ -95,6 +98,7 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
 
   const current = file ? running(file.text) : null;
   const blocks = file ? parseLog(file.text) : [];
+  const plan = file ? parsePlan(file.text) : [];
   const related = withRelated && relatable(activePath) ? activePath : null;
 
   const start = async (input: StartInput) => {
@@ -104,6 +108,7 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
       setTitle("");
       setMeeting(false);
       setEnding(null);
+      setNext(null);
       setPaused((ps) => ps.filter((p) => p.title !== input.title));
     }
   };
@@ -118,8 +123,17 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
     }
   };
 
+  /** 予定を押したら、その予定の名前で記録を始める準備をする（会議として）。 */
+  const pickPlan = (p: PlanItem) => {
+    if (current) return setNext(p);
+    setTitle(p.title);
+    setMeeting(true);
+    setTimeout(() => titleRef.current?.focus(), 0);
+  };
+
+  const retimeBlock = (b: LogBlock, start: string, end: string | null) => mutate((t) => retime(t, b, start, end));
+
   const date = now.toLocaleDateString("ja-JP", { month: "numeric", day: "numeric", weekday: "short" });
-  const nowHour = now.getHours() + now.getMinutes() / 60;
   const elapsed = current ? Math.max(0, now.getHours() * 60 + now.getMinutes() - minutes(current.start)) : 0;
 
   return (
@@ -140,6 +154,19 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
                 {current.start}〜（{Math.floor(elapsed / 60) ? `${Math.floor(elapsed / 60)}時間` : ""}
                 {elapsed % 60}分）
               </div>
+              {next && !ending && (
+                <div class="rec-next">
+                  <span>予定「{next.title}」を始めますか？</span>
+                  <div class="rec-btns">
+                    <button class="btn small" onClick={() => setNext(null)}>
+                      やめる
+                    </button>
+                    <button class="btn small pri" disabled={busy} onClick={() => start({ title: next.title, meeting: true, related: null })} title="記録中の作業はこの時刻で終えます">
+                      今の作業を終えて開始
+                    </button>
+                  </div>
+                </div>
+              )}
               {ending ? (
                 <form
                   class="rec-form"
@@ -178,7 +205,7 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
                 start({ title, meeting, related: related ? relatedLink(path, related) : null });
               }}
             >
-              <input placeholder="作業名を入れて開始" value={title} onInput={(e) => setTitle(e.currentTarget.value)} />
+              <input ref={titleRef} placeholder="作業名を入れて開始（予定を押しても入ります）" value={title} onInput={(e) => setTitle(e.currentTarget.value)} />
               <label class="rec-check">
                 <input type="checkbox" checked={meeting} onChange={(e) => setMeeting(e.currentTarget.checked)} />
                 会議
@@ -218,40 +245,7 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
           </section>
         )}
 
-        <section class="rec-section">
-          <div class="rec-head">
-            今日の作業ログ
-            <button class="link-btn" onClick={() => onOpen(path)} disabled={!file}>
-              Daily を開く
-            </button>
-          </div>
-          {blocks.length === 0 && <div class="rec-empty">{file ? "まだ記録がありません" : "今日の Daily は、開始すると作られます"}</div>}
-          {blocks.map((b) => (
-            <div class={`rec-row${b.end ? "" : " now"}`} key={b.line}>
-              <span class="rec-row-time">
-                {b.start}〜{b.end ?? ""}
-              </span>
-              <span class="rec-row-title" title={b.title}>
-                {b.meeting ? "会議 " : ""}
-                {b.title}
-              </span>
-            </div>
-          ))}
-        </section>
-
-        <div class="timeline">
-          {HOURS.map((h) => (
-            <div class="tl-hour" key={h}>
-              <span class="tl-label">{h}:00</span>
-              <span class="tl-line" />
-            </div>
-          ))}
-          {nowHour >= HOURS[0] && nowHour <= HOURS[HOURS.length - 1] + 1 && (
-            <div class="tl-now" style={{ top: `${(nowHour - HOURS[0]) * 36}px` }}>
-              <span>{now.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })}</span>
-            </div>
-          )}
-        </div>
+        <Timeline plan={plan} blocks={blocks} now={now} busy={busy} ready={loaded} onPickPlan={pickPlan} onRetime={retimeBlock} onOpenDaily={() => file && onOpen(path)} />
       </div>
     </aside>
   );

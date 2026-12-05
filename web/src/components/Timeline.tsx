@@ -1,0 +1,143 @@
+import { useEffect, useRef, useState } from "preact/hooks";
+import { fromMin, toMin, type LogBlock, type PlanItem } from "../worklog";
+
+type Props = {
+  plan: PlanItem[];
+  blocks: LogBlock[];
+  now: Date;
+  busy: boolean;
+  ready: boolean;
+  onPickPlan: (p: PlanItem) => void;
+  onRetime: (b: LogBlock, start: string, end: string | null) => Promise<unknown>;
+  onOpenDaily: () => void;
+};
+type Mode = "move" | "start" | "end";
+type Drag = { key: number; mode: Mode; y0: number; delta: number; moved: boolean };
+
+const PX = 0.8; // 1分あたりの高さ（1時間 48px、5分 4px）
+const STEP = 5;
+const snap = (m: number) => Math.round(m / STEP) * STEP;
+
+/** 予定と実績のタイムライン（F-39）。実績は上下の端と本体をドラッグして5分単位で調整する。 */
+export function Timeline({ plan, blocks, now, busy, ready, onPickPlan, onRetime, onOpenDaily }: Props) {
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const [saving, setSaving] = useState<{ key: number; start: number; end: number | null } | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+
+  const times = [...plan.flatMap((p) => [p.start, p.end ?? p.start]), ...blocks.flatMap((b) => [b.start, b.end ?? b.start])].map(toMin);
+  const from = Math.min(8, ...times.map((t) => Math.floor(t / 60))) * 60;
+  const to = Math.max(19, ...times.map((t) => Math.ceil(t / 60)), Math.ceil((nowMin + 1) / 60)) * 60;
+  const y = (m: number) => (m - from) * PX;
+  const hours = Array.from({ length: (to - from) / 60 + 1 }, (_, i) => from / 60 + i);
+
+  // Daily を読んだら、今の時刻が真ん中に来るようにする
+  useEffect(() => {
+    if (ready && box.current) box.current.scrollTop = Math.max(0, y(nowMin) - box.current.clientHeight / 2);
+  }, [ready]);
+
+  /** ドラッグ中・保存中の見た目の時刻 */
+  const span = (b: LogBlock, key: number): { start: number; end: number | null } => {
+    if (saving?.key === key) return saving;
+    const s = toMin(b.start);
+    const e = b.end === null ? null : toMin(b.end);
+    if (drag?.key !== key || !drag.moved) return { start: s, end: e };
+    const d = drag.delta;
+    if (e === null) return { start: Math.min(snap(s + d), nowMin), end: null }; // 記録中は開始だけ
+    if (drag.mode === "move") {
+      const ns = snap(s + d);
+      return { start: ns, end: ns + (e - s) };
+    }
+    if (drag.mode === "start") return { start: Math.min(snap(s + d), e - STEP), end: e };
+    return { start: s, end: Math.max(snap(e + d), s + STEP) };
+  };
+
+  const down = (e: PointerEvent, key: number, mode: Mode) => {
+    if (busy || saving) return;
+    e.preventDefault();
+    e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    setDrag({ key, mode, y0: e.clientY, delta: 0, moved: false });
+  };
+  const move = (e: PointerEvent) => {
+    if (!drag) return;
+    const dy = e.clientY - drag.y0;
+    setDrag({ ...drag, delta: dy / PX, moved: drag.moved || Math.abs(dy) >= 3 });
+  };
+  const up = async (b: LogBlock, key: number) => {
+    if (!drag) return;
+    const next = span(b, key);
+    setDrag(null);
+    if (!drag.moved) return onOpenDaily();
+    const start = fromMin(next.start);
+    const end = next.end === null ? null : fromMin(next.end);
+    if (start === b.start && end === b.end) return;
+    setSaving({ key, ...next });
+    await onRetime(b, start, end);
+    setSaving(null);
+  };
+
+  return (
+    <div class="sched" ref={box}>
+      <div class="sched-head">
+        <span class="sched-col">予定</span>
+        <span class="sched-col">実績</span>
+        <button class="link-btn" onClick={onOpenDaily}>
+          Daily を開く
+        </button>
+      </div>
+      <div class="sched-body" style={{ height: `${(to - from) * PX + 16}px` }}>
+        {hours.map((h) => (
+          <div class="sched-hour" key={h} style={{ top: `${y(h * 60)}px` }}>
+            <span>{h}:00</span>
+          </div>
+        ))}
+        {plan.map((p, i) => {
+          const s = toMin(p.start);
+          const e = p.end ? toMin(p.end) : s + 30;
+          return (
+            <button
+              key={`p${i}`}
+              class={`sched-item plan${e <= nowMin ? " past" : ""}`}
+              style={{ top: `${y(s)}px`, height: `${Math.max((e - s) * PX, 16)}px` }}
+              title={`${p.start}〜${p.end ?? ""} ${p.title}\nクリックでこの予定の記録を始める`}
+              onClick={() => onPickPlan(p)}
+            >
+              <span class="sched-time">{p.start}</span> {p.title}
+            </button>
+          );
+        })}
+        {blocks.map((b) => {
+          const key = b.line;
+          const v = span(b, key);
+          const end = v.end ?? Math.max(nowMin, v.start + 1);
+          const active = drag?.key === key && drag.moved;
+          return (
+            <div
+              key={`b${key}`}
+              class={`sched-item actual${b.meeting ? " meeting" : ""}${b.end === null ? " running" : ""}${active ? " dragging" : ""}${saving?.key === key ? " saving" : ""}`}
+              style={{ top: `${y(v.start)}px`, height: `${Math.max((end - v.start) * PX, 12)}px` }}
+              title={`${b.start}〜${b.end ?? "記録中"} ${b.title}\nドラッグで5分単位に調整、クリックで Daily を開く`}
+              onPointerDown={(e) => down(e, key, b.end === null ? "start" : "move")}
+              onPointerMove={move}
+              onPointerUp={() => up(b, key)}
+              onPointerCancel={() => setDrag(null)}
+            >
+              <span class="grip top" onPointerDown={(e) => down(e, key, "start")} onPointerMove={move} onPointerUp={() => up(b, key)} />
+              <span class="sched-time">
+                {fromMin(v.start)}〜{v.end === null ? "" : fromMin(v.end)}
+              </span>{" "}
+              {b.title}
+              {b.end !== null && <span class="grip bottom" onPointerDown={(e) => down(e, key, "end")} onPointerMove={move} onPointerUp={() => up(b, key)} />}
+            </div>
+          );
+        })}
+        {nowMin >= from && nowMin <= to && (
+          <div class="sched-now" style={{ top: `${y(nowMin)}px` }}>
+            <span>{fromMin(nowMin)}</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

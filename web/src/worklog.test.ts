@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dailyPath, isoWeek, newDaily, parseLog, relatedLink, running, startEntry, stopEntry } from "./worklog";
+import { dailyPath, isoWeek, newDaily, parseLog, parsePlan, relatedLink, retime, running, startEntry, stopEntry } from "./worklog";
 
 const DAILY = `# 2026-12-04
 
@@ -102,5 +102,29 @@ describe("作業ログ", () => {
   it("作業ログが最後の節でも書ける", () => {
     const t = startEntry("# d\n\n## 作業ログ\n", "09:00", { title: "作業A", meeting: false, related: null });
     expect(t).toBe("# d\n\n## 作業ログ\n\n### 09:00〜 作業A\n\n- 関連: なし\n- 進捗: 未記入\n- 残課題: 未記入\n");
+  });
+});
+
+describe("予定", () => {
+  it("時刻のある行を時刻順に読む", () => {
+    const t = "# d\n\n## 予定\n\n- 15:00〜16:00 要件レビュー\n- 09:00〜09:30 定例会議 （Outlook）\n- 買い物メモ\n- 13:00 電話\n\n## 作業ログ\n\n- 10:00〜11:00 これは予定ではない\n";
+    expect(parsePlan(t)).toEqual([
+      { start: "09:00", end: "09:30", title: "定例会議", outlook: true },
+      { start: "13:00", end: null, title: "電話", outlook: false },
+      { start: "15:00", end: "16:00", title: "要件レビュー", outlook: false },
+    ]);
+  });
+});
+
+describe("時刻の調整", () => {
+  it("見出しの時刻だけを書き換える", () => {
+    const t = retime(DAILY, { start: "09:00", end: "09:30", title: "定例会議" }, "09:05", "09:45");
+    expect(t).toContain("### 09:05〜09:45 定例会議\n\n- 種別: 会議");
+    expect(parseLog(t)).toHaveLength(1);
+  });
+  it("記録中のブロックは開始だけ変える", () => {
+    const t0 = startEntry(DAILY, "10:03", { title: "作業A", meeting: false, related: null });
+    const t = retime(t0, { start: "10:03", end: null, title: "作業A" }, "10:00", null);
+    expect(running(t)?.start).toBe("10:00");
   });
 });
