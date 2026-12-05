@@ -74,6 +74,10 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .rec-form input:not([type]) { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
 .rec-form input:not([type]):focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
 .rec-check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.seg { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: #fff; }
+.seg-btn { flex: 1; padding: 4px 0; font-size: 13px; color: var(--sub); }
+.seg-btn + .seg-btn { border-left: 1px solid var(--line); }
+.seg-btn.on { background: var(--accent); color: #fff; font-weight: 700; }
 .rec-card { border: 1px solid var(--accent); background: #f3f6ff; border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
 .rec-card.meeting { border-color: var(--ok); background: #eef8f2; }
 .rec-label { font-size: 12px; font-weight: 700; color: var(--accent); }

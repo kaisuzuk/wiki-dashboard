@@ -210,10 +210,13 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
               }}
             >
               <input ref={titleRef} placeholder="作業名を入れて開始（予定を押しても入ります）" value={title} onInput={(e) => setTitle(e.currentTarget.value)} />
-              <label class="rec-check">
-                <input type="checkbox" checked={meeting} onChange={(e) => setMeeting(e.currentTarget.checked)} />
-                会議
-              </label>
+              <div class="seg" role="radiogroup" aria-label="種別">
+                {(["作業", "会議"] as const).map((k) => (
+                  <button type="button" role="radio" aria-checked={meeting === (k === "会議")} class={`seg-btn${meeting === (k === "会議") ? " on" : ""}`} onClick={() => setMeeting(k === "会議")} key={k}>
+                    {k}
+                  </button>
+                ))}
+              </div>
               {relatable(activePath) && (
                 <label class="rec-check" title={activePath}>
                   <input type="checkbox" checked={withRelated} onChange={(e) => setWithRelated(e.currentTarget.checked)} />
