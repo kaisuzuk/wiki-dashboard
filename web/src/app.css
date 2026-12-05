@@ -481,3 +481,5 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .repo-md { padding: 12px 32px; max-width: 900px; }
 .repo-code { margin: 0; padding: 12px 24px; font-family: "Cascadia Mono", Consolas, monospace; font-size: 13px; line-height: 1.55; white-space: pre; overflow-x: auto; }
 .g-agent { color: var(--sub); flex: none; }
+.sess-msg { margin: 10px 0 0; font-size: 13px; color: var(--accent); }
+.sess-msg.warn { color: var(--warn); }

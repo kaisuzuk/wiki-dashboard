@@ -134,15 +134,9 @@ class Session:
             return
         with contextlib.suppress(OSError, ValueError):
             asyncio.get_running_loop().remove_reader(proc.fd)
-        with contextlib.suppress(Exception):
-            proc.kill(signal.SIGHUP)
-        for _ in range(20):
-            if not proc.isalive():
-                break
-            await asyncio.sleep(0.05)
-        else:
-            with contextlib.suppress(Exception):
-                proc.kill(signal.SIGKILL)
+        # 先に端末（マスター側）を閉じてから終わらせる。macOS では、読まれていない出力が残っていると
+        # 子が終わりきらず、waitpid が戻らないため
+        await asyncio.to_thread(_close, proc)
         await self._reap(proc)
 
     async def restart(self, cols: int | None = None, rows: int | None = None) -> None:
@@ -170,6 +164,15 @@ class Session:
         if self.proc is not None:
             with contextlib.suppress(OSError):
                 self.proc.setwinsize(rows, cols)
+
+
+def _close(proc: PtyProcess) -> None:
+    """端末を閉じ、SIGHUP→SIGCONT→SIGINT→SIGKILL の順に終わらせる（ptyprocess の close）。"""
+    with contextlib.suppress(Exception):
+        proc.close(force=True)
+    with contextlib.suppress(Exception):
+        if proc.isalive():
+            proc.kill(signal.SIGKILL)
 
 
 def _wait(proc: PtyProcess) -> int | None:

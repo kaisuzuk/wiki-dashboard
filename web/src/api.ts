@@ -151,7 +151,8 @@ export const sessionApi = {
   list: () => fetch("/api/sessions").then(json<SessionsInfo>),
   create: (body: { repo: string; agent: string; title: string; related: string | null }) =>
     fetch("/api/sessions", { method: "POST", headers: WRITE_HEADERS, body: JSON.stringify(body) }).then(json<SessionsInfo & { created: string }>),
-  remove: (id: string) => fetch(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE", headers: WRITE_HEADERS }).then(json<SessionsInfo>),
+  remove: (id: string) =>
+    fetch(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE", headers: WRITE_HEADERS, signal: AbortSignal.timeout(15000) }).then(json<SessionsInfo>),
   tree: (repo: string, dir = "") =>
     fetch(`/api/repo/tree?repo=${encodeURIComponent(repo)}&dir=${encodeURIComponent(dir)}`).then(json<{ entries: Entry[] }>),
   file: (repo: string, path: string) => fetch(`/api/repo/file?repo=${encodeURIComponent(repo)}&path=${encodeURIComponent(path)}`).then(json<RepoFile>),

@@ -4,6 +4,9 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { termApi, type TermState } from "../api";
 
+/** 見えているターミナルに入力を移す合図 */
+export const TERM_FOCUS = "wikidash:term-focus";
+
 const THEME = {
   background: "#0f1a30",
   foreground: "#e4e9f2",
@@ -224,7 +227,12 @@ function TermView({ state, visible, onState, register, onStart }: ViewProps) {
   }, [state.id]);
 
   useEffect(() => {
-    if (visible) requestAnimationFrame(() => fitRef.current());
+    if (!visible) return;
+    requestAnimationFrame(() => fitRef.current());
+    // ほかの画面の「〇〇と話す」から、見えているターミナルに入力を移す
+    const focus = () => requestAnimationFrame(() => fitRef.current());
+    window.addEventListener(TERM_FOCUS, focus);
+    return () => window.removeEventListener(TERM_FOCUS, focus);
   }, [visible]);
 
   const exited = state.available && !state.running && state.started;

@@ -11,7 +11,7 @@ import type { Item } from "./home";
 import { NoteView } from "./components/NoteView";
 import { RightSidebar } from "./components/RightSidebar";
 import { StatusBar } from "./components/StatusBar";
-import { TerminalPanel } from "./components/TerminalPanel";
+import { TERM_FOCUS, TerminalPanel } from "./components/TerminalPanel";
 import { ChildHome, NewSession, RepoExplorer, RepoView } from "./components/Sessions";
 import { refreshSessions, setSessions, useSessions } from "./sessions";
 import { sessionApi, type Child } from "./api";
@@ -177,7 +177,10 @@ export function App() {
 
   const toggleRight = () => setLayout((l) => ({ ...l, right: !l.right }));
   const toggleTerm = () => setLayout((l) => ({ ...l, term: !l.term }));
-  const openTerm = () => setLayout((l) => ({ ...l, term: true }));
+  const openTerm = () => {
+    setLayout((l) => ({ ...l, term: true }));
+    setTimeout(() => window.dispatchEvent(new Event(TERM_FOCUS)), 50);
+  };
   useEffect(() => {
     if (layout.term) setTermMounted(true);
   }, [layout.term]);

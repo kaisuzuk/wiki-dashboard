@@ -103,9 +103,29 @@ export function NewSession({ info, onCreated, related: initial }: { info: Sessio
 
 /** 子セッションの概要（タブを何も開いていないとき） */
 export function ChildHome({ child, info, onWiki, onTerminal, onRecord, onEnd }: {
-  child: Child; info: SessionsInfo | null; onWiki: (path: string) => void; onTerminal: () => void; onRecord: () => void; onEnd: () => void;
+  child: Child; info: SessionsInfo | null; onWiki: (path: string) => void; onTerminal: () => void; onRecord: () => void; onEnd: () => Promise<unknown>;
 }) {
   const [armed, setArmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ text: string; warn?: boolean } | null>(null);
+  useEffect(() => {
+    if (!msg || msg.warn) return;
+    const t = setTimeout(() => setMsg(null), 5000);
+    return () => clearTimeout(t);
+  }, [msg]);
+  const end = async () => {
+    if (!armed) return setArmed(true);
+    setArmed(false);
+    setBusy(true);
+    setMsg({ text: "AI を終了しています…" });
+    try {
+      await onEnd();
+    } catch (e) {
+      setMsg({ text: `閉じられませんでした（${(e as Error).message}）。もう一度押してください`, warn: true });
+    } finally {
+      setBusy(false);
+    }
+  };
   useEffect(() => {
     if (!armed) return;
     const t = setTimeout(() => setArmed(false), 4000);
@@ -136,17 +156,18 @@ export function ChildHome({ child, info, onWiki, onTerminal, onRecord, onEnd }: 
         <dd>{new Date(child.created * 1000).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</dd>
       </dl>
       <div class="sess-actions">
-        <button class="btn pri" onClick={onTerminal}>
+        <button class="btn pri" onClick={() => (onTerminal(), setMsg({ text: "下のターミナルに入力できます" }))}>
           {agentName(info, child.agent)} と話す
         </button>
-        <button class="btn" onClick={onRecord}>
+        <button class="btn" onClick={() => (onRecord(), setMsg({ text: "右の「今日の時間」に作業名と関連を入れました。「開始」で記録が始まります" }))}>
           作業記録に入れる
         </button>
         <span class="fill" />
-        <button class={`btn danger${armed ? " armed" : ""}`} onClick={() => (armed ? onEnd() : setArmed(true))} title="AI を終了して、このタブを閉じます">
+        <button class={`btn danger${armed ? " armed" : ""}`} disabled={busy} onClick={end} title="AI を終了して、このタブを閉じます">
           {armed ? "もう一度押すと閉じます" : "この作業を閉じる"}
         </button>
       </div>
+      {msg && <p class={`sess-msg${msg.warn ? " warn" : ""}`}>{msg.text}</p>}
       <p class="sess-note">左のエクスプローラーでリポジトリのファイルを読めます（書き換えは AI かエディターで行います）。</p>
     </div>
   );

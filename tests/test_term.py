@@ -82,3 +82,23 @@ def test_config_terminals(wiki, tmp_path):
     assert c.term_profiles() == (TermProfile("claude", "Claude Code", ("claude", "--continue"), wiki),)
     cfg.write_text(f'[wiki]\nroot = "{wiki}"\n', encoding="utf-8")
     assert [p.id for p in load(["--config", str(cfg)]).term_profiles()] == ["claude", "copilot"]
+
+
+def test_stop_ends_process_that_ignores_hup_and_keeps_writing(wiki):
+    """SIGHUP を無視して出力し続けるプロセスも、止めると終わる（作業を閉じる・起動し直す）。"""
+    import asyncio
+
+    from wikidash.term.session import Session
+
+    noisy = "import signal, sys\nsignal.signal(signal.SIGHUP, signal.SIG_IGN)\nwhile True:\n    sys.stdout.write('x' * 4096)\n"
+
+    async def run():
+        s = Session(TermProfile("noisy", "Noisy", (sys.executable, "-u", "-c", noisy), wiki))
+        s.start(80, 24)
+        await asyncio.sleep(0.3)
+        t0 = time.monotonic()
+        await asyncio.wait_for(s.stop(), 10)
+        return time.monotonic() - t0, s.running
+
+    took, running = asyncio.run(run())
+    assert not running and took < 8
