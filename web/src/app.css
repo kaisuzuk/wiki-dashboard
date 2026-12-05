@@ -78,13 +78,6 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .frame { border-style: dashed; background: var(--bg); min-height: 70px; }
 .frame h2 { color: var(--sub); }
 .empty { color: var(--sub); font-size: 13px; margin: 4px 0; }
-.task-list { list-style: none; margin: 0; padding: 0; }
-.task { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-top: 1px solid var(--pane); }
-.task:first-child { border-top: 0; }
-.task.st-done .task-title { color: var(--sub); text-decoration: line-through; }
-.task-title { text-align: left; font-weight: 600; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.task-title:hover, .sec-title:hover { color: var(--accent); text-decoration: underline; }
-.task-meta { flex: 1; display: flex; gap: 10px; font-size: 12px; color: var(--sub); }
 .warn { color: var(--warn); }
 .ok { color: var(--ok); }
 .task-start { width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--accent); color: var(--accent); font-size: 11px; flex: none; }
@@ -99,57 +92,23 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .rules-btn { font-size: 12px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--sub); }
 .rules-btn.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .board { display: flex; flex-direction: column; gap: 18px; }
-.board-top { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 18px; align-items: start; }
-.board-bottom { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; align-items: start; padding-top: 14px; border-top: 1px solid var(--line); }
-.sec h3 { margin: 0 0 6px; font-size: 13px; color: var(--sec); display: flex; align-items: center; gap: 6px; }
-.sec .none { font-weight: 400; color: #a9b2c2; font-size: 12px; }
-.empty-sec h3 { color: #a9b2c2; margin: 0; }
-.empty-sec .card-n { background: none; color: #a9b2c2; }
+.board-top { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.board-col { display: flex; flex-direction: column; gap: 14px; }
+.board-bottom { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; align-items: start; padding-top: 14px; border-top: 1px solid var(--line); }
+.sec h3 { margin: 0 0 4px; font-size: 13px; color: var(--sec); display: flex; align-items: center; gap: 6px; padding-left: 8px; border-left: 3px solid var(--sec); }
+
+/* 1件の行：どこでも同じ形 */
 .rows { list-style: none; margin: 0; padding: 0; }
-.sec-title { text-align: left; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.proj-mark { font-size: 10px; font-weight: 700; color: var(--ok); border: 1px solid var(--ok); border-radius: 3px; padding: 0 3px; margin-right: 5px; vertical-align: 1px; }
-
-/* 今やること：大きな行動の行 */
-.c-now h3 { font-size: 16px; }
-.r-now li { background: #f3f6ff; border: 1px solid var(--accent-soft); border-radius: 8px; margin-bottom: 6px; }
-.row-now { display: flex; align-items: center; gap: 10px; padding: 9px 12px; }
-.row-now .sec-title { font-size: 15px; flex: 1; }
-.due-pill { font-size: 12px; color: var(--sub); white-space: nowrap; }
-.due-pill.over { color: var(--warn); font-weight: 700; }
-
-/* 気にかけること：停滞・要確認 */
-.attention { background: #fdf4f2; border: 1px solid #f1d3cc; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
-.attention.calm { background: var(--pane); border-color: var(--line); }
-.attention-head { margin: 0; font-size: 14px; color: #a2331f; }
-.attention.calm .attention-head { color: var(--sub); font-weight: 400; }
-.row-alert { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; }
-.alert-icon { flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--sec); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; margin-top: 2px; }
-.row-alert > div { min-width: 0; }
-.reason { font-size: 12px; color: #a2331f; }
-
-/* 期限：日付を左に */
-.row-due { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
-.date-box { flex: none; width: 44px; text-align: center; border: 1px solid var(--line); border-radius: 6px; padding: 2px 0; line-height: 1.15; background: #fff; }
-.date-box b { display: block; font-size: 13px; }
-.date-box small { color: var(--sub); font-size: 11px; }
-.date-box.over { background: var(--warn); border-color: var(--warn); color: #fff; }
-.date-box.over small { color: #fff; }
-.row-due .sec-title { flex: 1; }
-.left { font-size: 12px; color: var(--sub); white-space: nowrap; }
-.left.over { color: var(--warn); font-weight: 700; }
-
-/* 他者待ち：相手を先に */
-.row-wait { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "who since" "title title"; padding: 5px 0; border-top: 1px solid var(--pane); column-gap: 8px; }
-.rows li:first-child .row-wait { border-top: 0; }
-.who { grid-area: who; font-size: 12px; font-weight: 700; color: #7a5bc7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.since { grid-area: since; font-size: 12px; color: var(--sub); }
-.row-wait .sec-title { grid-area: title; font-weight: 400; }
-
-/* 動いている案件：進み具合 */
-.row-proj { display: flex; flex-direction: column; gap: 4px; padding: 4px 0; }
-.bar { height: 6px; background: var(--pane); border-radius: 3px; overflow: hidden; }
-.bar span { display: block; height: 100%; background: var(--ok); }
-.proj-meta { font-size: 12px; color: var(--sub); }
+.row { display: flex; align-items: flex-start; gap: 8px; padding: 7px 0; border-top: 1px solid var(--pane); }
+.row:first-child { border-top: 0; }
+.row .chip { margin-top: 2px; width: 48px; padding: 1px 0; text-align: center; white-space: nowrap; }
+.row-main { flex: 1; min-width: 0; }
+.row-title { display: block; max-width: 100%; text-align: left; font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-title:hover { color: var(--accent); text-decoration: underline; }
+.row-note { font-size: 12px; color: var(--sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-note.warn { color: var(--warn); }
+.row .task-start { margin-top: 2px; }
+.chip.proj { background: #e3f3eb; color: var(--ok); }
 .rule { font-size: 12px; color: var(--sub); background: var(--pane); border-radius: 6px; padding: 6px 8px; margin: 0 0 6px; }
 
 .note { padding: 16px 28px; transition: background 0.6s; }
