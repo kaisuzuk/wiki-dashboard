@@ -5,15 +5,15 @@ import { addDays, classify, DAYS, md, readItems, RULES, STATUS_LABEL, todayTasks
 import { ymd } from "../worklog";
 
 type Props = { onOpen: (path: string) => void; onStart: (item: Item) => void };
-/** 重ねて開く一覧：1つの区分か、6区分をまとめて */
-type Overlay = { key: SectionKey | "all"; reason?: string } | null;
+/** ホームのタブ：今日のタスク、6区分のまとめ、各区分 */
+type Tab = "today" | "all" | SectionKey;
 
 const SEEN_KEY = "wikidash.home.opened";
 const END_OF_DAY = 17; // この時刻を過ぎて初めてホームを見たら、終業の振り返りとして6区分を開く
 const WATCH = /^(1_daily|2_projects|3_tasks)\//;
 
-/** 始業時（その日はじめて）と終業時（17時以降はじめて）に、6区分をまとめて開く。 */
-function autoOpen(now: Date): Overlay {
+/** 始業時（その日はじめて）と終業時（17時以降はじめて）は、6区分のまとめのタブを選んでおく。 */
+function autoOpen(now: Date): { tab: Tab } | null {
   const today = ymd(now);
   const slot = now.getHours() >= END_OF_DAY ? "end" : "start";
   let seen: Record<string, string> = {};
@@ -28,14 +28,15 @@ function autoOpen(now: Date): Overlay {
   } catch {
     return null; // 覚えられない環境では毎回開かない
   }
-  return { key: "all", reason: slot === "start" ? "始業" : "終業" };
+  return { tab: "all" };
 }
 
 export function Home({ onOpen, onStart }: Props) {
   const [files, setFiles] = useState<HomeFile[] | null>(null);
   const [error, setError] = useState(false);
   const [today, setToday] = useState(() => ymd(new Date()));
-  const [overlay, setOverlay] = useState<Overlay>(null);
+  const [auto] = useState(() => autoOpen(new Date()));
+  const [tab, setTab] = useState<Tab>(auto?.tab ?? "today");
   const [showRules, setShowRules] = useState(false);
 
   useEffect(() => {
@@ -46,7 +47,6 @@ export function Home({ onOpen, onStart }: Props) {
         () => setError(true),
       );
     load();
-    setOverlay(autoOpen(new Date()));
     const off = events.on((ev) => {
       if (ev.type === "files" && ev.changes.some((c) => WATCH.test(c.path))) {
         clearTimeout(timer);
@@ -57,101 +57,86 @@ export function Home({ onOpen, onStart }: Props) {
     return () => (off(), clearTimeout(timer), clearInterval(tick));
   }, []);
 
-  useEffect(() => {
-    if (!overlay) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOverlay(null);
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [overlay]);
-
   const items = useMemo(() => (files ? readItems(files, today) : []), [files, today]);
   const sections = useMemo(() => classify(items, today), [items, today]);
   const tasks = useMemo(() => todayTasks(items, today), [items, today]);
-  const open = (path: string) => (setOverlay(null), onOpen(path));
   const d = new Date();
+
+  const tabs: { key: Tab; label: string; n: number | null }[] = [
+    { key: "today", label: "今日のタスク", n: tasks.length },
+    { key: "all", label: "6区分まとめ", n: null },
+    ...sections.map((s) => ({ key: s.key as Tab, label: s.label, n: s.entries.length })),
+  ];
+  const view = { today, showRules, onOpen, onStart };
 
   return (
     <div class="home">
-      <div class="home-top">
-        <div class="home-date">
-          {d.getMonth() + 1}月{d.getDate()}日（{"日月火水木金土"[d.getDay()]}）
-          <button class="link-btn" onClick={() => setOverlay({ key: "all" })}>
-            6区分をまとめて開く
-          </button>
-        </div>
-        <div class="counts">
-          {sections.map((s) => (
-            <button key={s.key} class={`count c-${s.key}${s.entries.length ? "" : " zero"}`} onClick={() => setOverlay({ key: s.key })} title={RULES[s.key].rule}>
-              <span class="count-n">{files ? s.entries.length : "…"}</span>
-              <span class="count-label">{s.label}</span>
-            </button>
-          ))}
-        </div>
+      <div class="home-date">
+        {d.getMonth() + 1}月{d.getDate()}日（{"日月火水木金土"[d.getDay()]}）
       </div>
       {error && <p class="note-error">タスクと案件を読み込めませんでした</p>}
 
+      <div class="panel">
+        <nav class="home-tabs" role="tablist">
+          {tabs.map((t) => (
+            <button
+              key={t.key}
+              role="tab"
+              aria-selected={tab === t.key}
+              class={`htab c-${t.key}${tab === t.key ? " on" : ""}${t.n === 0 ? " zero" : ""}`}
+              onClick={() => setTab(t.key)}
+              title={t.key in RULES ? RULES[t.key as SectionKey].rule : undefined}
+            >
+              {t.n !== null && <span class="htab-n">{files ? t.n : "…"}</span>}
+              <span class="htab-label">{t.label}</span>
+            </button>
+          ))}
+        </nav>
+        <div class="panel-body">
+          {tab !== "today" && (
+            <div class="panel-tools">
+              <button class={`rules-btn${showRules ? " on" : ""}`} onClick={() => setShowRules((v) => !v)}>
+                判定の条件
+              </button>
+            </div>
+          )}
+          {tab === "today" ? (
+            <>
+              {files && tasks.length === 0 && <p class="empty">今日のタスクはありません。予定日を今日にするか、状態を doing にすると出ます。</p>}
+              <ul class="task-list">
+                {tasks.map((t) => (
+                  <li key={t.path} class={`task st-${t.status ?? "none"}`}>
+                    <span class={`chip st-${t.status ?? "none"}`}>{t.status ? STATUS_LABEL[t.status] : t.statusRaw || "未記入"}</span>
+                    <button class="task-title" onClick={() => onOpen(t.path)}>
+                      {t.title}
+                    </button>
+                    <span class="task-meta">
+                      {t.due && <span class={t.due <= today ? "warn" : ""}>期限 {md(t.due)}</span>}
+                      {t.loggedToday && <span class="ok">今日 記録あり</span>}
+                    </span>
+                    {t.status !== "done" && t.status !== "dropped" && (
+                      <button class="task-start" title="右の「今日の時間」に入れて記録を始める準備をする" onClick={() => onStart(t)}>
+                        ▶
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : tab === "all" ? (
+            <Board sections={sections} {...view} />
+          ) : (
+            <SectionView section={sections.find((x) => x.key === tab)!} bare {...view} />
+          )}
+        </div>
+      </div>
+
       <div class="home-grid">
-        <section class="card today-tasks">
-          <h2>今日のタスク <span class="card-n">{tasks.length}</span></h2>
-          {files && tasks.length === 0 && <p class="empty">今日のタスクはありません。予定日を今日にするか、状態を doing にすると出ます。</p>}
-          <ul class="task-list">
-            {tasks.map((t) => (
-              <li key={t.path} class={`task st-${t.status ?? "none"}`}>
-                <span class={`chip st-${t.status ?? "none"}`}>{t.status ? STATUS_LABEL[t.status] : t.statusRaw || "未記入"}</span>
-                <button class="task-title" onClick={() => onOpen(t.path)}>
-                  {t.title}
-                </button>
-                <span class="task-meta">
-                  {t.due && <span class={t.due <= today ? "warn" : ""}>期限 {md(t.due)}</span>}
-                  {t.loggedToday && <span class="ok">今日 記録あり</span>}
-                </span>
-                {t.status !== "done" && t.status !== "dropped" && (
-                  <button class="task-start" title="右の「今日の時間」に入れて記録を始める準備をする" onClick={() => onStart(t)}>
-                    ▶
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
         <Frame title="受信箱" step="STEP 2" />
         <Frame title="要対応メッセージ" step="STEP 4" />
         <Frame title="AI の作業" step="STEP 1" />
         <Frame title="今見る資料" step="STEP 4" />
       </div>
-
-      {overlay && (
-        <div class="overlay" onClick={(e) => e.target === e.currentTarget && setOverlay(null)}>
-          <div class="sheet">
-            <div class="sheet-head">
-              <nav class="sheet-tabs">
-                <button class={overlay.key === "all" ? "on" : ""} onClick={() => setOverlay({ key: "all" })}>
-                  まとめて
-                </button>
-                {sections.map((s) => (
-                  <button key={s.key} class={overlay.key === s.key ? "on" : ""} onClick={() => setOverlay({ key: s.key })}>
-                    {s.label} {s.entries.length}
-                  </button>
-                ))}
-              </nav>
-              {overlay.reason && <span class="sheet-reason">{overlay.reason}の確認</span>}
-              <button class={`rules-btn${showRules ? " on" : ""}`} onClick={() => setShowRules((v) => !v)}>
-                判定の条件
-              </button>
-              <button class="icon-btn" title="閉じる（Esc）" onClick={() => setOverlay(null)}>
-                ×
-              </button>
-            </div>
-            <div class="sheet-body">
-              {overlay.key === "all" ? (
-                <Board sections={sections} today={today} showRules={showRules} onOpen={open} onStart={(i) => (setOverlay(null), onStart(i))} />
-              ) : (
-                <SectionView section={sections.find((x) => x.key === overlay.key)!} today={today} showRules={showRules} onOpen={open} onStart={(i) => (setOverlay(null), onStart(i))} />
-              )}
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -202,14 +187,18 @@ function Board({ sections, ...p }: ViewProps & { sections: Section[] }) {
   );
 }
 
-function SectionView({ section: s, today, showRules, onOpen, onStart }: ViewProps & { section: Section }) {
+function SectionView({ section: s, bare, today, showRules, onOpen, onStart }: ViewProps & { section: Section; bare?: boolean }) {
   const empty = s.entries.length === 0;
   return (
     <section class={`sec c-${s.key}${empty ? " empty-sec" : ""}`}>
-      <h3>
-        {s.label} <span class="card-n">{s.entries.length}</span>
-        {empty && <span class="none">なし</span>}
-      </h3>
+      {bare ? (
+        empty && <p class="empty">該当するものはありません</p>
+      ) : (
+        <h3>
+          {s.label} <span class="card-n">{s.entries.length}</span>
+          {empty && <span class="none">なし</span>}
+        </h3>
+      )}
       {showRules && <p class="rule">{RULES[s.key].rule}</p>}
       {!empty && (
         <ul class={`rows r-${s.key}`}>
