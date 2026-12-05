@@ -15,7 +15,8 @@ from starlette.middleware import Middleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import Request
 from starlette.responses import FileResponse, Response, StreamingResponse
-from starlette.routing import Mount, Route
+from starlette.routing import Mount, Route, WebSocketRoute
+from starlette.websockets import WebSocket, WebSocketDisconnect
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -23,6 +24,7 @@ from . import __version__
 from .config import Config
 from .events import Broker
 from .home import collect as collect_home
+from .term import TermManager
 from .outlook import Event, Outlook, demo_fetch, graph_fetch, merge_plan
 from .wiki.mirror import Mirror
 from .wiki.store import Conflict, NotFound, PathError, WikiStore
@@ -31,7 +33,8 @@ from .wiki.watch import watch_wiki
 log = logging.getLogger(__name__)
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-       "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:")
+       "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws://localhost:* ws://127.0.0.1:*; "
+       "worker-src 'self' blob:")
 WRITE_HEADER = "x-wikidash"  # 書き込みに必須。ほかのサイトからは付けられない
 
 
@@ -146,6 +149,8 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
     async def on_outlook_events(events: list[Event]) -> None:
         await asyncio.to_thread(write_today_plan, events)
 
+    terms = TermManager(config.term_profiles())
+
     outlook = Outlook(outlook_fetch or (demo_fetch if config.outlook_demo else graph_fetch), on_outlook_events, broker.publish)
 
     # --- API ---
@@ -239,6 +244,78 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
     async def outlook_refresh(_: Request) -> Response:
         return JSON({**await outlook.refresh(), "demo": config.outlook_demo})
 
+    async def term_list(_: Request) -> Response:
+        return JSON({"terminals": terms.list()})
+
+    async def term_ws(ws: WebSocket) -> None:
+        """出力はバイナリで送り、状態は JSON で送る。画面からは入力・大きさ・起動だけを受け取る。"""
+        s = terms.get(ws.path_params["id"])
+        if s is None:
+            await ws.close(code=4404)
+            return
+        await ws.accept()
+
+        def size(q) -> tuple[int | None, int | None]:
+            try:
+                return int(q.get("cols")), int(q.get("rows"))
+            except (TypeError, ValueError):
+                return None, None
+
+        cols, rows = size(ws.query_params)
+        queue: asyncio.Queue = asyncio.Queue()
+        queue.put_nowait(("state", s.state()))
+        if s.buffer:
+            queue.put_nowait(("out", bytes(s.buffer)))  # これまでの出力で画面を復元する
+
+        def listener(kind: str, data) -> None:
+            queue.put_nowait((kind, data))
+
+        s.listeners.add(listener)
+
+        async def pump() -> None:
+            while True:
+                kind, data = await queue.get()
+                if kind == "out":
+                    chunks = [data]
+                    while not queue.empty() and queue._queue[0][0] == "out":  # まとめて送る
+                        chunks.append(queue.get_nowait()[1])
+                    await ws.send_bytes(b"".join(chunks))
+                else:
+                    await ws.send_text(orjson.dumps({"t": "state", **data}).decode())
+
+        sender = asyncio.create_task(pump())
+        if not s.started and s.available():
+            s.start(cols, rows)
+        elif s.running and cols and rows:
+            s.resize(max(2, cols - 1), rows)  # 大きさを変えて描き直させる
+            await asyncio.sleep(0.05)
+            s.resize(cols, rows)
+        try:
+            while True:
+                try:
+                    msg = orjson.loads(await ws.receive_text())
+                except orjson.JSONDecodeError:
+                    continue
+                t = msg.get("t") if isinstance(msg, dict) else None
+                if t == "in" and isinstance(msg.get("d"), str):
+                    s.write(msg["d"])
+                elif t == "resize":
+                    c, r = size(msg)
+                    if c and r:
+                        s.resize(c, r)
+                elif t == "start":
+                    c, r = size(msg)
+                    if not s.running:
+                        s.start(c, r)
+                elif t == "restart":
+                    c, r = size(msg)
+                    await s.restart(c, r)
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        finally:
+            sender.cancel()
+            s.listeners.discard(listener)
+
     async def index(_: Request) -> Response:
         page = config.static_dir / "index.html"
         if not page.is_file():
@@ -257,6 +334,7 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
             stop.set()
             task.cancel()
             await outlook.close()
+            await terms.close()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
             if mirror and mirror._timer:  # 終了前に写しを済ませる
@@ -278,6 +356,8 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         Route("/api/outlook/token", outlook_token, methods=["PUT"]),
         Route("/api/outlook/token", outlook_clear, methods=["DELETE"]),
         Route("/api/outlook/refresh", outlook_refresh, methods=["POST"]),
+        Route("/api/terminals", term_list, methods=["GET"]),
+        WebSocketRoute("/api/terminals/{id}", term_ws),
         Route("/", index),
     ]
     if (config.static_dir / "assets").is_dir():
@@ -296,4 +376,5 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
     app.state.broker = broker
     app.state.mirror = mirror
     app.state.outlook = outlook
+    app.state.terms = terms
     return app

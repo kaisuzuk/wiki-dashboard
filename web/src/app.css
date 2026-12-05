@@ -263,3 +263,29 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
   .board-main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
   .home-later { display: none; }
 }
+
+/* 下部パネル：ターミナル */
+.center { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.center > .main { flex: 1; min-height: 0; }
+.term-panel { flex: none; position: relative; display: flex; flex-direction: column; border-top: 1px solid var(--line); background: #0f1a30; min-height: 140px; }
+.term-grip { position: absolute; top: -4px; left: 0; right: 0; height: 8px; cursor: ns-resize; z-index: 2; }
+.term-head { flex: none; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 8px; background: var(--navy); color: #eef1f6; }
+.term-tabs { display: flex; gap: 2px; min-width: 0; overflow-x: auto; }
+.term-tab { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 6px; color: #b8c4d9; white-space: nowrap; }
+.term-tab.on { background: #26365c; color: #fff; font-weight: 700; }
+.term-dot { width: 8px; height: 8px; border-radius: 50%; background: #6b7891; flex: none; }
+.term-dot.run { background: #3fbf86; }
+.term-dot.missing { background: #e08a3c; }
+.term-status { font-size: 12px; color: #b8c4d9; white-space: nowrap; }
+.term-btn { border: 1px solid #5f6e8c; border-radius: 6px; padding: 2px 10px; font-size: 12px; color: #eef1f6; white-space: nowrap; }
+.term-btn:hover { background: #26365c; }
+.term-btn.warn { border-color: #e08a3c; color: #ffd2a8; }
+.term-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.term-body { flex: 1; min-height: 0; position: relative; }
+.term-view { position: absolute; inset: 0; }
+.term-xterm { position: absolute; inset: 6px 4px 4px 10px; }
+.term-note { position: absolute; inset: 0; padding: 16px 20px; color: #e4e9f2; background: #0f1a30; font-size: 13px; overflow: auto; }
+.term-note p { margin: 0 0 8px; }
+.term-note code, .term-note pre { font-family: "Cascadia Mono", Menlo, Consolas, monospace; }
+.term-note pre { background: #1b2a4a; padding: 8px 12px; border-radius: 6px; margin: 0; display: inline-block; }
+.term-exit { position: absolute; right: 12px; bottom: 10px; display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 8px; background: #26365c; color: #eef1f6; font-size: 12px; z-index: 3; }

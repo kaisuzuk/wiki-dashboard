@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,6 +24,23 @@ class MirrorConfig:
 
 
 @dataclass(frozen=True)
+class TermProfile:
+    """ターミナルのタブ1つ。起動するコマンドは設定ファイルでだけ決める。"""
+
+    id: str
+    name: str
+    command: tuple[str, ...]
+    cwd: Path | None = None
+
+
+def default_terminals(wiki: Path) -> tuple[TermProfile, ...]:
+    return (
+        TermProfile("claude", "Claude Code", ("claude",), wiki),
+        TermProfile("copilot", "Copilot CLI", ("copilot",), wiki),
+    )
+
+
+@dataclass(frozen=True)
 class Config:
     wiki_root: Path
     port: int = 8765
@@ -32,10 +50,33 @@ class Config:
     mirror: MirrorConfig = field(default_factory=MirrorConfig)
     poll: bool = False  # ファイル監視を定期確認にする（Windows 側のフォルダー向け）
     outlook_demo: bool = False  # Outlook の代わりに架空の予定を使う（トークンなしで試す）
+    terminals: tuple[TermProfile, ...] | None = None  # None のときは Claude Code と Copilot CLI
+
+    def term_profiles(self) -> tuple[TermProfile, ...]:
+        return self.terminals if self.terminals is not None else default_terminals(self.wiki_root)
 
 
 def _path(value: str | None) -> Path | None:
     return Path(value).expanduser().resolve() if value else None
+
+
+def _terminals(items: list, wiki: Path) -> tuple[TermProfile, ...] | None:
+    if not items:
+        return None
+    out: list[TermProfile] = []
+    for i, t in enumerate(items):
+        cmd = t.get("command")
+        if isinstance(cmd, str):
+            cmd = [cmd]
+        if not cmd or not all(isinstance(c, str) and c for c in cmd):
+            raise SystemExit(f"設定ファイルの [[terminal]] {i + 1}番目に command がない")
+        name = str(t.get("name") or Path(cmd[0]).name)
+        tid = str(t.get("id") or re.sub(r"[^a-z0-9]+", "-", Path(cmd[0]).name.lower()).strip("-") or f"t{i + 1}")
+        if any(p.id == tid for p in out):
+            tid = f"{tid}-{i + 1}"
+        exe = str(Path(cmd[0]).expanduser()) if cmd[0].startswith("~") else cmd[0]
+        out.append(TermProfile(tid, name, (exe, *cmd[1:]), _path(t.get("cwd")) or wiki))
+    return tuple(out)
 
 
 def load(argv: list[str] | None = None) -> Config:
@@ -66,4 +107,5 @@ def load(argv: list[str] | None = None) -> Config:
         ),
         poll=bool(data.get("wiki", {}).get("poll", str(wiki).startswith("/mnt/"))),
         outlook_demo=args.outlook_demo or bool(data.get("outlook", {}).get("demo", False)),
+        terminals=_terminals(data.get("terminal", []), wiki),
     )

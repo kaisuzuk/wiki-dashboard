@@ -61,3 +61,20 @@ export function parentDir(path: string): string {
 export function baseName(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
 }
+
+export type TermState = {
+  id: string;
+  name: string;
+  command: string;
+  available: boolean;
+  running: boolean;
+  started: boolean;
+  exitCode: number | null;
+  error: string | null;
+};
+
+export const termApi = {
+  list: () => fetch("/api/terminals").then(json<{ terminals: TermState[] }>).then((r) => r.terminals),
+  url: (id: string, cols: number, rows: number) =>
+    `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/terminals/${encodeURIComponent(id)}?cols=${cols}&rows=${rows}`,
+};

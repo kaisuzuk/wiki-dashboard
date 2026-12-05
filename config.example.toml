@@ -20,3 +20,14 @@ delay_seconds = 180
 [outlook]
 # true にすると、Outlook の代わりに架空の予定を取り込む（トークンなしで試す）
 # demo = false
+
+# ターミナル（下部パネルのタブ）。書かなければ Claude Code（claude）と Copilot CLI（copilot）を Wiki のフォルダーで起動する。
+# 起動するコマンドはここでしか決められない。見つからないときはフルパスを書く。
+# [[terminal]]
+# name = "Claude Code"
+# command = ["claude"]          # 前の会話から始めるなら ["claude", "--continue"]
+# cwd = "~/wiki"
+#
+# [[terminal]]
+# name = "Copilot CLI"
+# command = ["copilot"]

@@ -8,6 +8,7 @@ dependencies = [
   "uvicorn[standard]>=0.32",
   "orjson>=3.10",
   "watchfiles>=1.0",
+  "ptyprocess>=0.7.0",
 ]
 
 [project.scripts]

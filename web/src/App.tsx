@@ -7,11 +7,12 @@ import type { Item } from "./home";
 import { NoteView } from "./components/NoteView";
 import { RightSidebar } from "./components/RightSidebar";
 import { StatusBar } from "./components/StatusBar";
+import { TerminalPanel } from "./components/TerminalPanel";
 
 const HOME = "home";
 const STORE_KEY = "wikidash.layout";
 
-type Layout = { tabs: string[]; active: string; right: boolean };
+type Layout = { tabs: string[]; active: string; right: boolean; term?: boolean; termTab?: string | null; termH?: number };
 
 function loadLayout(): Layout {
   try {
@@ -28,6 +29,7 @@ export function App() {
   const [connected, setConnected] = useState(events.connected);
   const [wiki, setWiki] = useState("");
   const [mirror, setMirror] = useState<MirrorStatus | null>(null);
+  const [termMounted, setTermMounted] = useState(false); // 一度開いたら、閉じてもつないだままにする
   const [prefill, setPrefill] = useState<{ title: string; related: string; at: number } | null>(null);
 
   useEffect(() => {
@@ -75,6 +77,21 @@ export function App() {
   };
 
   const toggleRight = () => setLayout((l) => ({ ...l, right: !l.right }));
+  const toggleTerm = () => setLayout((l) => ({ ...l, term: !l.term }));
+  useEffect(() => {
+    if (layout.term) setTermMounted(true);
+  }, [layout.term]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.key === "`") {
+        e.preventDefault();
+        toggleTerm();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   return (
     <div class="shell">
@@ -96,6 +113,9 @@ export function App() {
           ))}
         </nav>
         <span class="fill" />
+        <button class={`toggle${layout.term ? " on" : ""}`} onClick={toggleTerm} title="Ctrl+`">
+          ターミナル
+        </button>
         <button class={`toggle${layout.right ? " on" : ""}`} onClick={toggleRight}>
           今日の時間
         </button>
@@ -105,13 +125,25 @@ export function App() {
           <span class="act on" title="エクスプローラー" />
         </nav>
         <Explorer activePath={layout.active === HOME ? null : layout.active} onOpen={openFile} />
-        <main class="main">
-          {layout.active === HOME ? (
-            <Home onOpen={openFile} onStart={startTask} />
-          ) : (
-            <NoteView path={layout.active} key={layout.active} onOpen={openFile} />
+        <div class="center">
+          <main class="main">
+            {layout.active === HOME ? (
+              <Home onOpen={openFile} onStart={startTask} />
+            ) : (
+              <NoteView path={layout.active} key={layout.active} onOpen={openFile} />
+            )}
+          </main>
+          {(layout.term || termMounted) && (
+            <TerminalPanel
+              open={!!layout.term}
+              height={layout.termH ?? 320}
+              active={layout.termTab ?? null}
+              onActive={(id) => setLayout((l) => ({ ...l, termTab: id }))}
+              onHeight={(h) => setLayout((l) => ({ ...l, termH: h }))}
+              onClose={toggleTerm}
+            />
           )}
-        </main>
+        </div>
         {layout.right && <RightSidebar prefill={prefill} onClose={toggleRight} onOpen={openFile} activePath={layout.active === HOME ? null : layout.active} />}
       </div>
       <StatusBar connected={connected} wiki={wiki} mirror={mirror} onRunMirror={() => api.runMirror().then(refreshMirror)} />

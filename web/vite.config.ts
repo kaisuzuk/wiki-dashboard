@@ -18,8 +18,10 @@ export default defineConfig({
       "/api": {
         target: server,
         changeOrigin: true,
+        ws: true,
         configure: (proxy) => {
           proxy.on("proxyReq", (req) => req.setHeader("origin", server.replace("127.0.0.1", "localhost")));
+          proxy.on("proxyReqWs", (req) => req.setHeader("origin", server.replace("127.0.0.1", "localhost")));
         },
       },
     },
