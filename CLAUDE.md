@@ -18,6 +18,7 @@ Wiki ダッシュボードの開発リポジトリ。
   - `docs/requirements.html`：要件定義書のスライド版（ブラウザで開く）
   - `docs/implementation-plan.md`：実装計画（マイルストーン M0〜M7 と STEP 1〜4 の進め方）
   - `docs/migration-check.md`：会社PCでの確認と乗り換えの手順（M7）
+  - `docs/s1-check.md`：STEP 1 の動作確認の手順（`scripts/s1-demo/` のサンプルリポジトリを使う）
 
 ### Wiki のデータ形式（今の Wiki をそのまま読み書きする）
 
