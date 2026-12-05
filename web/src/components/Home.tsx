@@ -1,13 +1,11 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { api } from "../api";
 import { events } from "../events";
-import { addDays, DAYS, daysBetween, md, readItems, RULES, triage, type Entry, type HomeFile, type Item, type Line, type SectionKey, type Triage } from "../home";
+import { addDays, DAYS, daysBetween, md, readItems, RULES, triage, type Entry, type HomeFile, type Item, type Line, type Triage } from "../home";
 import { ymd } from "../worklog";
 
 type Props = { onOpen: (path: string) => void; onStart: (item: Item) => void };
 
-const SEEN_KEY = "wikidash.home.opened";
-const END_OF_DAY = 17; // この時刻を過ぎて初めてホームを見たら、終業の振り返り
 const WATCH = /^(1_daily|2_projects|3_tasks)\//;
 const WEEKDAY = "日月火水木金土";
 const dow = (d: string) => {
@@ -15,35 +13,10 @@ const dow = (d: string) => {
   return WEEKDAY[new Date(y, m - 1, dd).getDay()];
 };
 
-/** 始業時（その日はじめて）と終業時（17時以降はじめて）に開いたか */
-function firstOpen(now: Date): boolean {
-  const today = ymd(now);
-  const slot = now.getHours() >= END_OF_DAY ? "end" : "start";
-  let seen: Record<string, string> = {};
-  try {
-    seen = JSON.parse(localStorage.getItem(SEEN_KEY) ?? "{}");
-  } catch {
-    /* 初回 */
-  }
-  if (seen[slot] === today) return false;
-  try {
-    localStorage.setItem(SEEN_KEY, JSON.stringify({ ...seen, start: today, [slot]: today }));
-  } catch {
-    return false;
-  }
-  return true;
-}
-
-const variant = (): "a" | "b" => {
-  const q = new URLSearchParams(location.search).get("home");
-  return q === "b" ? "b" : "a";
-};
-
 export function Home({ onOpen, onStart }: Props) {
   const [files, setFiles] = useState<HomeFile[] | null>(null);
   const [error, setError] = useState(false);
   const [today, setToday] = useState(() => ymd(new Date()));
-  const [first] = useState(() => firstOpen(new Date()));
   const [showRules, setShowRules] = useState(false);
 
   useEffect(() => {
@@ -80,7 +53,7 @@ export function Home({ onOpen, onStart }: Props) {
         </button>
       </header>
       {error && <p class="note-error">タスクと案件を読み込めませんでした</p>}
-      {variant() === "b" ? <HomeB {...p} first={first} /> : <HomeA {...p} />}
+      <Board {...p} />
       <p class="home-later">
         あとで入る欄：受信箱（STEP 2）、要対応メッセージ（STEP 4）、AI の作業（STEP 1）、今見る資料（STEP 4）
       </p>
@@ -115,11 +88,11 @@ function Rules({ k, on }: { k: keyof typeof RULE_OF; on: boolean }) {
   );
 }
 
-/* ───── 案A：開いたら全部見える1列。タブなし ───── */
-function HomeA({ t, today, loaded, showRules, onOpen, onStart }: ViewProps) {
+/** 開いたら全部見える1列：先に片づける・今日やる・この先の7日・待っているもの・動いている案件 */
+function Board({ t, today, loaded, showRules, onOpen, onStart }: ViewProps) {
   const row = { onOpen, onStart };
   return (
-    <div class="ha">
+    <div class="board">
       {(t.attention.length > 0 || !loaded) && (
         <section class="block attention">
           <h2>
@@ -150,7 +123,7 @@ function HomeA({ t, today, loaded, showRules, onOpen, onStart }: ViewProps) {
         <Rules k="due" on={showRules} />
         <Week due={t.due} today={today} onOpen={onOpen} />
       </section>
-      <div class="ha-pair">
+      <div class="board-pair">
         <section class="block">
           <h2>
             待っているもの<span class="n">{t.waiting.length}</span>
@@ -176,58 +149,6 @@ function HomeA({ t, today, loaded, showRules, onOpen, onStart }: ViewProps) {
           </ul>
         </section>
       </div>
-    </div>
-  );
-}
-
-/* ───── 案B：左に縦のタブ（3つのまとまり）、右に1つの一覧。枠の大きさは固定 ───── */
-type BTab = "today" | "attention" | "due" | "waiting" | "projects";
-function HomeB({ t, today, loaded, showRules, onOpen, onStart, first }: ViewProps & { first: boolean }) {
-  const [tab, setTab] = useState<BTab | null>(null);
-  const cur: BTab = tab ?? (first && t.attention.length ? "attention" : "today");
-  const groups: { head: string; tabs: { key: BTab; label: string; n: number }[] }[] = [
-    { head: "今日", tabs: [{ key: "today", label: "今日やる", n: t.today.length }, { key: "attention", label: "先に片づける", n: t.attention.length }] },
-    {
-      head: "この先",
-      tabs: [
-        { key: "due", label: `期限（${DAYS.due}日以内）`, n: t.due.length },
-        { key: "waiting", label: "待っているもの", n: t.waiting.length },
-        { key: "projects", label: "動いている案件", n: t.projects.length },
-      ],
-    },
-  ];
-  const row = { onOpen, onStart };
-  const dueLines: Line[] = t.due.map((e) => ({
-    item: e.item,
-    note: e.days! < 0 ? `期限 ${md(e.item.due!)}（${dow(e.item.due!)}）を${-e.days!}日過ぎた` : e.days === 0 ? "今日が期限" : `期限 ${md(e.item.due!)}（${dow(e.item.due!)}）あと${e.days}日`,
-    warn: e.days! <= 0,
-  }));
-  const lines: Record<Exclude<BTab, "projects">, Line[]> = { today: t.today, attention: t.attention, due: dueLines, waiting: t.waiting };
-  const label = groups.flatMap((g) => g.tabs).find((x) => x.key === cur)!;
-  return (
-    <div class="hb">
-      <nav class="hb-nav" role="tablist" aria-orientation="vertical">
-        {groups.map((g) => (
-          <div class="hb-group" key={g.head}>
-            <div class="hb-head">{g.head}</div>
-            {g.tabs.map((x) => (
-              <button key={x.key} role="tab" aria-selected={cur === x.key} class={`hb-tab${cur === x.key ? " on" : ""}${x.key === "attention" && x.n ? " alert" : ""}`} onClick={() => setTab(x.key)}>
-                <span>{x.label}</span>
-                <span class="n">{loaded ? x.n : "…"}</span>
-              </button>
-            ))}
-          </div>
-        ))}
-      </nav>
-      <section class="hb-body" role="tabpanel">
-        <h2>{label.label}</h2>
-        <Rules k={cur} on={showRules} />
-        {loaded && label.n === 0 && <p class="empty">なし</p>}
-        <ul class={`rows${cur === "today" ? " big" : ""}`}>
-          {cur === "projects" ? t.projects.map((e) => <Project key={e.item.path} e={e} onOpen={onOpen} />) : lines[cur].map((l) => <Row key={l.item.path} line={l} {...row} />)}
-        </ul>
-        {cur === "due" && <Week due={t.due} today={today} onOpen={onOpen} />}
-      </section>
     </div>
   );
 }
@@ -312,4 +233,3 @@ function Week({ due, today, onOpen }: { due: Entry[]; today: string; onOpen: (p:
   );
 }
 
-export type { SectionKey };
