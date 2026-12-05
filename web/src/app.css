@@ -65,6 +65,32 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .right-head { display: flex; align-items: center; justify-content: space-between; padding-right: 8px; }
 .icon-btn { width: 24px; height: 24px; border-radius: 4px; color: var(--sub); }
 .icon-btn:hover { background: var(--line); }
+.right-body { flex: 1; min-height: 0; overflow: auto; }
+.rec { padding: 4px 12px 10px; border-bottom: 1px solid var(--line); }
+.rec-form { display: flex; flex-direction: column; gap: 6px; }
+.rec-form input:not([type]) { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.rec-form input:not([type]):focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+.rec-check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rec-card { border: 1px solid var(--accent); background: #f3f6ff; border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
+.rec-card.meeting { border-color: var(--ok); background: #eef8f2; }
+.rec-label { font-size: 12px; font-weight: 700; color: var(--accent); }
+.rec-card.meeting .rec-label { color: var(--ok); }
+.rec-title { font-weight: 700; overflow-wrap: anywhere; }
+.rec-time { font-size: 12px; color: var(--sub); }
+.rec-btns { display: flex; justify-content: flex-end; gap: 6px; margin-top: 2px; }
+.rec-error { color: var(--warn); font-size: 12px; margin-top: 6px; }
+.rec-section { padding: 6px 12px 8px; border-bottom: 1px solid var(--line); }
+.rec-head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 700; color: #4a5568; margin-bottom: 4px; }
+.rec-row { display: flex; align-items: center; gap: 8px; font-size: 13px; min-height: 26px; }
+.rec-row.now { color: var(--accent); font-weight: 700; }
+.rec-row-time { color: var(--sub); font-size: 12px; flex: none; font-variant-numeric: tabular-nums; }
+.rec-row.now .rec-row-time { color: var(--accent); }
+.rec-row-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec-empty { font-size: 12px; color: var(--sub); }
+.btn.small { padding: 2px 8px; font-size: 12px; }
+.link-btn { color: var(--accent); font-weight: 400; font-size: 12px; }
+.link-btn:hover { text-decoration: underline; }
+.link-btn:disabled { color: var(--sub); text-decoration: none; cursor: default; }
 .timeline { position: relative; padding: 4px 12px; overflow: auto; }
 .tl-hour { display: flex; align-items: center; gap: 8px; height: 36px; }
 .tl-label { width: 44px; color: var(--sub); font-size: 12px; }

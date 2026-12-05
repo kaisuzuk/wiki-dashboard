@@ -106,7 +106,7 @@ export function App() {
             <NoteView path={layout.active} key={layout.active} onOpen={openFile} />
           )}
         </main>
-        {layout.right && <RightSidebar onClose={toggleRight} />}
+        {layout.right && <RightSidebar onClose={toggleRight} onOpen={openFile} activePath={layout.active === HOME ? null : layout.active} />}
       </div>
       <StatusBar connected={connected} wiki={wiki} mirror={mirror} onRunMirror={() => api.runMirror().then(refreshMirror)} />
     </div>

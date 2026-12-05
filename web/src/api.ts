@@ -23,6 +23,11 @@ export const api = {
   tree: (dir = "") =>
     fetch(`/api/tree?dir=${encodeURIComponent(dir)}`).then(json<{ dir: string; entries: Entry[] }>),
   read: (path: string) => fetch(`/api/file?path=${encodeURIComponent(path)}`).then(json<FileData>),
+  /** ファイルがなければ null */
+  async readOrNull(path: string): Promise<FileData | null> {
+    const res = await fetch(`/api/file?path=${encodeURIComponent(path)}`);
+    return res.status === 404 ? null : json<FileData>(res);
+  },
   async write(path: string, text: string, baseHash: string | null) {
     const res = await fetch("/api/file", {
       method: "PUT",
