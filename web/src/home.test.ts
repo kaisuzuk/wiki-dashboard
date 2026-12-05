@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import fixtureJson from "../demo/fixture.json";
-import { classify, parseDate, readItems, readMeta, todayTasks, type HomeFile } from "./home";
+import { classify, parseDate, readItems, readMeta, todayTasks, triage, type HomeFile } from "./home";
 
 // サンプル Wiki（web/demo/fixture.json は npm run build:demo で tests/fixtures/wiki から作る）
 const OLD = new Date(2026, 10, 1).getTime() / 1000; // ファイルの更新日は 11/01 にそろえる
@@ -47,5 +47,22 @@ describe("6区分（サンプル Wiki、今日 = 2026-12-05）", () => {
   });
   it("今日のタスク：今やることと、今日が期限・今日の作業ログに出たもの", () => {
     expect(todayTasks(readItems(fixture(), TODAY), TODAY).map((i) => i.title)).toEqual(["検索APIの改修", "性能測定", "議事録テンプレートの整備"]);
+  });
+});
+
+describe("ホームの整理（今日やる・先に片づける・この先）", () => {
+  const t = () => triage(readItems(fixture(), TODAY), TODAY);
+  it("1件は1か所にだけ出る（期限の帯を除く）", () => {
+    const r = t();
+    const paths = [...r.today, ...r.attention, ...r.waiting].map((l) => l.item.path);
+    expect(new Set(paths).size).toBe(paths.length);
+  });
+  it("期限切れ・要確認は先に片づけるへ、止まっている進行中は今日やるで理由を出す", () => {
+    const r = t();
+    expect(r.attention.map((l) => l.item.title)).toContain("報告資料の作成");
+    expect(r.attention.map((l) => l.item.title)).toContain("ログ整理");
+    const perf = r.today.find((l) => l.item.title === "性能測定")!;
+    expect(perf.warn).toBe(true);
+    expect(r.waiting.map((l) => l.item.title)).not.toContain("問い合わせ回答");
   });
 });

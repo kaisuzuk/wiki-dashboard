@@ -275,3 +275,62 @@ export function todayTasks(items: Item[], today: string): Item[] {
     )
     .sort((a, b) => rank(a) - rank(b) || (a.due ?? "9999").localeCompare(b.due ?? "9999") || a.title.localeCompare(b.title));
 }
+
+/** ホームの1行：題名と、その行で言いたいこと（理由・期限など）。warn は注意の色で出す。 */
+export type Line = { item: Item; note: string; warn: boolean };
+export type Triage = {
+  /** 今日やる：今日のタスク。止まっているものは理由を出す */
+  today: Line[];
+  /** 先に片づける：期限切れ・要確認・停滞のうち、今日やるに入っていないもの。理由はまとめて1行 */
+  attention: Line[];
+  /** この先の期限（過ぎたもの・今日〜DAYS.due 日後）。週の帯に置く */
+  due: Entry[];
+  /** 待っているもの（先に片づけるに入ったものは除く） */
+  waiting: Line[];
+  projects: Entry[];
+};
+
+/**
+ * 6区分を「今日やる／先に片づける／この先」の3つに整理する。1件は1か所にだけ出す
+ * （期限の帯だけは日付の位置を見せるため、ほかと重なってもよい）。
+ */
+export function triage(items: Item[], today: string): Triage {
+  const sec = Object.fromEntries(classify(items, today).map((s) => [s.key, s.entries])) as Record<SectionKey, Entry[]>;
+  const stalled = new Map(sec.stalled.map((e) => [e.item.path, e]));
+
+  const today_: Line[] = todayTasks(items, today).map((i) => {
+    const st = stalled.get(i.path);
+    if (st) return { item: i, note: st.note, warn: true };
+    const parts = [i.status === "done" ? "完了" : i.status === "doing" ? "進行中" : i.planned === today ? "予定日が今日" : i.status ? STATUS_LABEL[i.status] : ""];
+    if (i.due) parts.push(i.due === today ? "今日が期限" : `期限 ${md(i.due)}`);
+    if (i.loggedToday) parts.push("今日 記録あり");
+    return { item: i, note: parts.filter(Boolean).join("　"), warn: i.due === today };
+  });
+  const shown = new Set(today_.map((l) => l.item.path));
+
+  const reasons = new Map<string, { item: Item; why: string[]; rank: number }>();
+  const add = (e: Entry, why: string, rank: number) => {
+    if (shown.has(e.item.path)) return;
+    const r = reasons.get(e.item.path) ?? { item: e.item, why: [], rank };
+    r.why.push(why);
+    r.rank = Math.min(r.rank, rank);
+    reasons.set(e.item.path, r);
+  };
+  for (const e of sec.due) if ((e.days ?? 1) <= 0) add(e, e.days === 0 ? "今日が期限" : `期限を${-e.days!}日過ぎた`, 0);
+  for (const e of sec.stalled) add(e, e.note, 1);
+  for (const e of sec.check) add(e, e.note, 2);
+  const attention = [...reasons.values()]
+    .sort((a, b) => a.rank - b.rank || a.item.title.localeCompare(b.item.title))
+    .map((r) => ({ item: r.item, note: r.why.join("、"), warn: true }));
+  const flagged = new Set(reasons.keys());
+
+  const waiting = sec.waiting
+    .filter((e) => !flagged.has(e.item.path))
+    .map((e) => ({
+      item: e.item,
+      note: `${e.item.waitingFor || "待ちの相手が未記入"}${e.item.followUp ? `　確認日 ${md(e.item.followUp)}` : `　${e.days}日 動きなし`}`,
+      warn: false,
+    }));
+
+  return { today: today_, attention, due: sec.due, waiting, projects: sec.projects };
+}
