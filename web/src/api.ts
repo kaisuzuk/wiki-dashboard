@@ -8,7 +8,11 @@ export type ServerEvent =
   | { type: "files"; changes: FileChange[] }
   | MirrorEvent
   | ({ type: "outlook" } & OutlookStatus)
-  | { type: "git"; what: string };
+  | { type: "git"; what: string }
+  | ({ type: "credits" } & CreditsStatus);
+export type CreditUsage = { percent: number | null; used: number | null; limit: number | null; unit: string | null; resets: string | null };
+export type CreditItem = { id: string; name: string; ok: boolean; usage: CreditUsage | null; at: number | null; reason: string | null; configured: boolean };
+export type CreditsStatus = { items: CreditItem[] };
 export type MirrorStatus = { target: string | null; lastSync?: number | null; pending?: boolean; conflicts?: string[] };
 
 const WRITE_HEADERS = { "content-type": "application/json", "x-wikidash": "1" };
@@ -53,6 +57,8 @@ export const api = {
     fetch("/api/outlook/token", { method: "PUT", headers: WRITE_HEADERS, body: JSON.stringify({ token }) }).then(json<OutlookStatus>),
   outlookClear: () => fetch("/api/outlook/token", { method: "DELETE", headers: WRITE_HEADERS }).then(json<OutlookStatus>),
   outlookRefresh: () => fetch("/api/outlook/refresh", { method: "POST", headers: WRITE_HEADERS }).then(json<OutlookStatus>),
+  credits: () => fetch("/api/credits").then(json<CreditsStatus>),
+  creditsRefresh: () => fetch("/api/credits/refresh", { method: "POST", headers: WRITE_HEADERS }).then(json<CreditsStatus>),
   mirror: () => fetch("/api/mirror").then(json<MirrorStatus>),
   runMirror: () => fetch("/api/mirror/run", { method: "POST", headers: WRITE_HEADERS }),
 };

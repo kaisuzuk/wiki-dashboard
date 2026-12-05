@@ -207,6 +207,24 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .status-btn { padding: 1px 8px; border-radius: 4px; }
 .status-btn:hover { background: var(--line); }
 .status-btn.warn { background: var(--warn-soft); color: #6b2e05; font-weight: 700; }
+.status-btn.pri { background: var(--accent); color: #fff; }
+.status-btn.pri:hover { background: #2549ad; }
+.status-btn:disabled { opacity: .5; cursor: default; }
+.status { white-space: nowrap; overflow: hidden; }
+.status-btn.rec { display: inline-flex; align-items: center; gap: 4px; max-width: 360px; color: var(--ink); }
+.status-btn.rec .rec-dot { color: var(--accent); }
+.status-btn.rec .rec-title { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.memo, .memo-edit { display: inline-flex; align-items: center; gap: 4px; }
+.memo-input { width: 340px; height: 20px; padding: 0 6px; font: inherit; border: 1px solid var(--accent); border-radius: 4px; background: #fff; color: var(--ink); outline: none; }
+.memo-msg { color: var(--accent); }
+.memo-msg.warn { color: var(--warn); }
+.status-btn.credit { display: inline-flex; align-items: center; gap: 6px; }
+.credit-name { color: var(--sub); }
+.credit-meter { width: 44px; height: 6px; border-radius: 3px; background: #c9d1de; overflow: hidden; }
+.credit-fill { display: block; height: 100%; background: var(--accent); }
+.credit-fill.warn { background: var(--warn); }
+.credit-warn { color: var(--warn); font-weight: 700; }
+.credit-na { color: var(--sub); }
 
 /* ノートの整形表示（M1） */
 .note { max-width: 980px; }

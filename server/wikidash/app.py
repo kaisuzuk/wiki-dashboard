@@ -33,6 +33,7 @@ from .home import collect as collect_home
 from .indexes import regenerate as regenerate_indexes
 from .wiki.git import GitError, WikiGit
 from .term import TermManager
+from .credits import Credits
 from .outlook import Event, Outlook, demo_fetch, graph_fetch, merge_plan
 from .wiki.mirror import Mirror
 from .wiki.store import Conflict, NotFound, PathError, WikiStore
@@ -204,6 +205,8 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
 
     outlook = Outlook(outlook_fetch or (demo_fetch if config.outlook_demo else graph_fetch), on_outlook_events, broker.publish)
 
+    credits = Credits(config.credits, broker.publish)
+
     # --- API ---
     async def health(_: Request) -> Response:
         return JSON({"status": "ok", "version": __version__, "wiki": config.wiki_root.name,
@@ -305,6 +308,12 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
 
     async def outlook_refresh(_: Request) -> Response:
         return JSON({**await outlook.refresh(), "demo": config.outlook_demo})
+
+    async def credits_status(_: Request) -> Response:
+        return JSON(credits.status())
+
+    async def credits_refresh(_: Request) -> Response:
+        return JSON(await credits.refresh())
 
     async def term_list(_: Request) -> Response:
         return JSON({"terminals": terms.list()})
@@ -531,12 +540,14 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         stop = asyncio.Event()
         task = asyncio.create_task(watch_wiki(store, on_changes, stop, poll=config.poll))
         log.info("wiki: %s (poll=%s) mirror: %s", config.wiki_root, config.poll, config.mirror.target)
+        credits.start()
         try:
             yield
         finally:
             stop.set()
             task.cancel()
             await outlook.close()
+            await credits.close()
             await terms.close()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
@@ -559,6 +570,8 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         Route("/api/outlook/token", outlook_token, methods=["PUT"]),
         Route("/api/outlook/token", outlook_clear, methods=["DELETE"]),
         Route("/api/outlook/refresh", outlook_refresh, methods=["POST"]),
+        Route("/api/credits", credits_status, methods=["GET"]),
+        Route("/api/credits/refresh", credits_refresh, methods=["POST"]),
         Route("/api/terminals", term_list, methods=["GET"]),
         Route("/api/git", git_status, methods=["GET"]),
         Route("/api/git/init", git_init, methods=["POST"]),
@@ -588,6 +601,7 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
     app.state.broker = broker
     app.state.mirror = mirror
     app.state.outlook = outlook
+    app.state.credits = credits
     app.state.terms = terms
     app.state.git = git
     return app

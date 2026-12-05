@@ -197,6 +197,14 @@ function install() {
         outlook = { ...outlook, connected: false };
         emit({ type: "outlook", ...outlook });
         return respond(outlook);
+      case "GET /api/credits":
+      case "POST /api/credits/refresh":
+        return respond({
+          items: [
+            { id: "claude", name: "Claude", ok: true, usage: { percent: 42, used: 42, limit: 100, unit: "%", resets: "2026-12-31" }, at: Date.now() / 1000, reason: null, configured: true },
+            { id: "copilot", name: "Copilot", ok: false, usage: null, at: null, reason: "デモのため取得不可にしています", configured: true },
+          ],
+        });
       case "GET /api/mirror":
         return respond({ target: "OneDrive/Desktop/workspace/wiki（デモ）", lastSync, pending: mirrorTimer !== undefined, conflicts: [] });
       case "POST /api/mirror/run": {

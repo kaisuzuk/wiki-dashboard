@@ -9,6 +9,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .credits import CreditSource, default_sources, demo_sources
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STATIC_DIR = REPO_ROOT / "web" / "static"
 DEFAULT_CONFIG = Path(os.environ.get("WIKIDASH_CONFIG", "~/.config/wikidash/config.toml")).expanduser()
@@ -53,6 +55,7 @@ class Config:
     terminals: tuple[TermProfile, ...] | None = None  # None のときは Claude Code と Copilot CLI
     git_dir: Path | None = None  # Wiki の Git 履歴の場所（Wiki の外）。None のときは自動で決める
     claude_hooks: bool = True  # ダッシュボードのターミナルの Claude Code に、応答ごとの編集記録のフックを付ける
+    credits: tuple[CreditSource, ...] = field(default_factory=default_sources)  # クレジット使用量の取り方
 
     def term_profiles(self) -> tuple[TermProfile, ...]:
         return self.terminals if self.terminals is not None else default_terminals(self.wiki_root)
@@ -81,12 +84,38 @@ def _terminals(items: list, wiki: Path) -> tuple[TermProfile, ...] | None:
     return tuple(out)
 
 
+def _credits(items: list) -> tuple[CreditSource, ...]:
+    """[[credit]]：書いたサービスだけ取り方を差し替え、書かなかったものは未設定のまま並べる。"""
+    out = {s.id: s for s in default_sources()}
+    for i, c in enumerate(items):
+        cid = str(c.get("id") or "").strip()
+        if not cid:
+            raise SystemExit(f"設定ファイルの [[credit]] {i + 1}番目に id がない")
+        name = str(c.get("name") or (out[cid].name if cid in out else cid))
+        cmd = c.get("command")
+        if isinstance(cmd, str):
+            cmd = [cmd]
+        if cmd:
+            if not all(isinstance(x, str) and x for x in cmd):
+                raise SystemExit(f"設定ファイルの [[credit]] {cid} の command が読めない")
+            exe = str(Path(cmd[0]).expanduser()) if cmd[0].startswith("~") else cmd[0]
+            out[cid] = CreditSource(cid, name, "command", command=(exe, *cmd[1:]))
+        elif c.get("file"):
+            out[cid] = CreditSource(cid, name, "file", file=_path(str(c["file"])))
+        elif c.get("demo"):
+            out[cid] = CreditSource(cid, name, "demo")
+        else:
+            out[cid] = CreditSource(cid, name)
+    return tuple(out.values())
+
+
 def load(argv: list[str] | None = None) -> Config:
     parser = argparse.ArgumentParser(prog="wikidash", description="Wiki ダッシュボード")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="設定ファイル")
     parser.add_argument("--wiki", help="Wiki のフォルダー（設定ファイルより優先）")
     parser.add_argument("--port", type=int, help="待ち受けポート")
     parser.add_argument("--outlook-demo", action="store_true", help="Outlook の代わりに架空の予定を使う")
+    parser.add_argument("--credits-demo", action="store_true", help="クレジット使用量に架空の値を使う")
     args = parser.parse_args(argv)
 
     data: dict = {}
@@ -112,4 +141,5 @@ def load(argv: list[str] | None = None) -> Config:
         terminals=_terminals(data.get("terminal", []), wiki),
         git_dir=_path(data.get("git", {}).get("dir")),
         claude_hooks=bool(data.get("git", {}).get("claude_hooks", True)),
+        credits=demo_sources() if args.credits_demo else _credits(data.get("credit", [])),
     )

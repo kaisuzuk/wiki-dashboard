@@ -38,3 +38,14 @@ delay_seconds = 180
 # [[terminal]]
 # name = "Copilot CLI"
 # command = ["copilot"]
+
+# クレジット使用量（ステータスバー）の取り方。書かなければ「取得不可」と出す。
+# command はコマンドを実行して標準出力の JSON を、file は JSON ファイルを読む。
+# JSON から読むのは percent（使った割合）・used・limit・unit・resets だけ。
+# [[credit]]
+# id = "claude"
+# command = ["~/bin/claude-usage", "--json"]
+#
+# [[credit]]
+# id = "copilot"
+# file = "~/.local/state/copilot-usage.json"

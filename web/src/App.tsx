@@ -204,6 +204,8 @@ export function App() {
         unsaved={unsaved}
         onUnsaved={() => setLeft("git")}
         onRunMirror={() => api.runMirror().then(refreshMirror)}
+        onOpen={openFile}
+        onShowTime={() => setLayout((l) => ({ ...l, right: true }))}
       />
     </div>
   );
