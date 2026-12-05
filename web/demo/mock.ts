@@ -94,6 +94,37 @@ function runMirror() {
   return [];
 }
 
+// --- Outlook（デモでは架空の予定を使う） ---
+let outlook = { connected: false, expired: false, fetchedAt: null as number | null, error: null as string | null, events: [] as { start: string; end: string; title: string; teams: string | null }[], demo: true };
+
+function importOutlook() {
+  const events = [
+    { start: "09:00", end: "09:30", title: "定例会議（デモ）", teams: "https://teams.microsoft.com/l/meetup-join/demo" },
+    { start: "13:00", end: "14:00", title: "設計レビュー（デモ）", teams: "https://teams.microsoft.com/l/meetup-join/demo" },
+    { start: "16:00", end: "16:30", title: "進捗確認（デモ）", teams: null },
+  ];
+  outlook = { ...outlook, connected: true, expired: false, fetchedAt: Date.now() / 1000, events };
+  const d = new Date();
+  const p2 = (n: number) => String(n).padStart(2, "0");
+  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const day = t.getUTCDay() || 7;
+  t.setUTCDate(t.getUTCDate() + 4 - day);
+  const week = Math.ceil(((t.getTime() - Date.UTC(t.getUTCFullYear(), 0, 1)) / 86400000 + 1) / 7);
+  const ymd = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+  const path = `1_daily/${t.getUTCFullYear()}-W${p2(week)}/${ymd}.md`;
+  const base = files.get(path)?.text ?? (files.get("_templates/daily.md")?.text ?? "# {{date}}\n\n## 予定\n\n## 作業ログ\n").replaceAll("{{date}}", ymd);
+  const lines = base.split("\n");
+  const s0 = lines.findIndex((l) => l.trim() === "## 予定");
+  let e0 = s0 + 1;
+  while (e0 < lines.length && !lines[e0].startsWith("## ")) e0++;
+  const timed = lines.slice(s0 + 1, e0).filter((l) => /^- \d/.test(l) && !l.endsWith("（Outlook）"));
+  const others = lines.slice(s0 + 1, e0).filter((l) => l.trim() && !/^- \d/.test(l));
+  const plan = [...timed, ...events.map((e) => `- ${e.start}〜${e.end} ${e.title} （Outlook）`)].sort((a, b) => a.slice(2, 7).padStart(5, "0").localeCompare(b.slice(2, 7).padStart(5, "0")));
+  const text = [...lines.slice(0, s0), "## 予定", "", ...others, ...(others.length ? [""] : []), ...plan, "", ...lines.slice(e0)].join("\n");
+  externalWrite(path, text);
+  emit({ type: "outlook", ...outlook });
+}
+
 // --- 外から変える操作（デモの操作パネル用） ---
 export function externalWrite(path: string, text: string) {
   const kind = files.has(path) ? "modified" : "added";
@@ -148,6 +179,16 @@ function install() {
         scheduleMirror();
         return respond({ path: b.path, hash: hash(b.text), mtime: Date.now() / 1000 });
       }
+      case "GET /api/outlook":
+        return respond(outlook);
+      case "PUT /api/outlook/token":
+      case "POST /api/outlook/refresh":
+        importOutlook();
+        return respond(outlook);
+      case "DELETE /api/outlook/token":
+        outlook = { ...outlook, connected: false };
+        emit({ type: "outlook", ...outlook });
+        return respond(outlook);
       case "GET /api/mirror":
         return respond({ target: "OneDrive/Desktop/workspace/wiki（デモ）", lastSync, pending: mirrorTimer !== undefined, conflicts: [] });
       case "POST /api/mirror/run": {

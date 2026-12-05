@@ -19,6 +19,7 @@ import {
   type PlanItem,
   type StartInput,
 } from "../worklog";
+import { OutlookPanel } from "./OutlookPanel";
 import { Timeline } from "./Timeline";
 
 type Props = { onClose: () => void; onOpen: (path: string) => void; activePath: string | null };
@@ -290,6 +291,8 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
           {notice && !current && <div class="rec-notice">{notice}</div>}
           {error && <div class="rec-error">{error}</div>}
         </section>
+
+        <OutlookPanel plan={today ? parsePlan(today.text) : []} now={now} />
 
         {paused.length > 0 && (
           <section class="rec-section">

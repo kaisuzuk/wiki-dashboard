@@ -2,7 +2,9 @@ export type Entry = { name: string; path: string; kind: "dir" | "file" };
 export type FileData = { path: string; text: string; hash: string; mtime: number };
 export type FileChange = { kind: "added" | "modified" | "deleted"; path: string; hash: string | null; self: boolean };
 export type MirrorEvent = { type: "mirror"; at: number; copied: string[]; deleted: string[]; conflicts: string[] };
-export type ServerEvent = { type: "files"; changes: FileChange[] } | MirrorEvent;
+export type OutlookEvent = { start: string; end: string; title: string; teams: string | null };
+export type OutlookStatus = { connected: boolean; expired: boolean; fetchedAt: number | null; error: string | null; events: OutlookEvent[]; demo?: boolean };
+export type ServerEvent = { type: "files"; changes: FileChange[] } | MirrorEvent | ({ type: "outlook" } & OutlookStatus);
 export type MirrorStatus = { target: string | null; lastSync?: number | null; pending?: boolean; conflicts?: string[] };
 
 const WRITE_HEADERS = { "content-type": "application/json", "x-wikidash": "1" };
@@ -39,6 +41,11 @@ export const api = {
   },
   /** 画像の URL。デモではブラウザ内のデータに差し替える */
   rawUrl: (path: string) => `/api/raw?path=${encodeURIComponent(path)}`,
+  outlook: () => fetch("/api/outlook").then(json<OutlookStatus>),
+  outlookToken: (token: string) =>
+    fetch("/api/outlook/token", { method: "PUT", headers: WRITE_HEADERS, body: JSON.stringify({ token }) }).then(json<OutlookStatus>),
+  outlookClear: () => fetch("/api/outlook/token", { method: "DELETE", headers: WRITE_HEADERS }).then(json<OutlookStatus>),
+  outlookRefresh: () => fetch("/api/outlook/refresh", { method: "POST", headers: WRITE_HEADERS }).then(json<OutlookStatus>),
   mirror: () => fetch("/api/mirror").then(json<MirrorStatus>),
   runMirror: () => fetch("/api/mirror/run", { method: "POST", headers: WRITE_HEADERS }),
 };

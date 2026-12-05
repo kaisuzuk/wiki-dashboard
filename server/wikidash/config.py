@@ -31,6 +31,7 @@ class Config:
     excludes: tuple[str, ...] = DEFAULT_EXCLUDES
     mirror: MirrorConfig = field(default_factory=MirrorConfig)
     poll: bool = False  # ファイル監視を定期確認にする（Windows 側のフォルダー向け）
+    outlook_demo: bool = False  # Outlook の代わりに架空の予定を使う（トークンなしで試す）
 
 
 def _path(value: str | None) -> Path | None:
@@ -42,6 +43,7 @@ def load(argv: list[str] | None = None) -> Config:
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="設定ファイル")
     parser.add_argument("--wiki", help="Wiki のフォルダー（設定ファイルより優先）")
     parser.add_argument("--port", type=int, help="待ち受けポート")
+    parser.add_argument("--outlook-demo", action="store_true", help="Outlook の代わりに架空の予定を使う")
     args = parser.parse_args(argv)
 
     data: dict = {}
@@ -63,4 +65,5 @@ def load(argv: list[str] | None = None) -> Config:
             delay_seconds=float(mirror.get("delay_seconds", 180)),
         ),
         poll=bool(data.get("wiki", {}).get("poll", str(wiki).startswith("/mnt/"))),
+        outlook_demo=args.outlook_demo or bool(data.get("outlook", {}).get("demo", False)),
     )

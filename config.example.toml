@@ -16,3 +16,7 @@ port = 8765
 target = "/mnt/c/Users/<ユーザー名>/Desktop/workspace/wiki"
 # 最後の変更から写すまでの秒数
 delay_seconds = 180
+
+[outlook]
+# true にすると、Outlook の代わりに架空の予定を取り込む（トークンなしで試す）
+# demo = false

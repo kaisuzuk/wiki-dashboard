@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import datetime as dt
 import logging
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from . import __version__
 from .config import Config
 from .events import Broker
+from .outlook import Event, Outlook, demo_fetch, graph_fetch, merge_plan
 from .wiki.mirror import Mirror
 from .wiki.store import Conflict, NotFound, PathError, WikiStore
 from .wiki.watch import watch_wiki
@@ -86,7 +88,16 @@ class SecurityHeaders:
         await self.app(scope, receive, wrapped)
 
 
-def create_app(config: Config, state_dir: Path | None = None) -> Starlette:
+def daily_path(day: dt.date) -> str:
+    year, week, _ = day.isocalendar()
+    return f"1_daily/{year}-W{week:02d}/{day.isoformat()}.md"
+
+
+TEMPLATE = "_templates/daily.md"
+DEFAULT_DAILY = "# {{date}}\n\n## 予定\n\n## 作業ログ\n\n## 下書き（M365 Copilot日報）\n"
+
+
+def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None) -> Starlette:
     store = WikiStore(config.wiki_root, config.excludes)
     broker = Broker()
     state_dir = state_dir or Path("~/.local/state/wikidash").expanduser()
@@ -108,6 +119,33 @@ def create_app(config: Config, state_dir: Path | None = None) -> Starlette:
         broker.publish({"type": "files", "changes": items})
         if mirror:
             mirror.schedule()
+
+    def write_today_plan(events: list[Event]) -> None:
+        """今日の Daily の「## 予定」に Outlook の予定を書き写す。ほかで変わっていたら読み直す。"""
+        rel = daily_path(dt.date.today())
+        for _ in range(3):
+            try:
+                cur = store.read(rel)
+                text, base = cur.text, cur.hash
+            except NotFound:
+                try:
+                    tpl = store.read(TEMPLATE).text
+                except (NotFound, PathError):
+                    tpl = DEFAULT_DAILY
+                text, base = tpl.replace("{{date}}", dt.date.today().isoformat()), None
+            merged = merge_plan(text, events)
+            if merged == text and base is not None:
+                return
+            try:
+                store.write(rel, merged, base)
+                return
+            except Conflict:
+                continue
+
+    async def on_outlook_events(events: list[Event]) -> None:
+        await asyncio.to_thread(write_today_plan, events)
+
+    outlook = Outlook(outlook_fetch or (demo_fetch if config.outlook_demo else graph_fetch), on_outlook_events, broker.publish)
 
     # --- API ---
     async def health(_: Request) -> Response:
@@ -174,6 +212,25 @@ def create_app(config: Config, state_dir: Path | None = None) -> Starlette:
         result = await mirror.run()
         return JSON(result.as_dict(), status_code=200 if result.ok else 409)
 
+    async def outlook_status(_: Request) -> Response:
+        return JSON({**outlook.status(), "demo": config.outlook_demo})
+
+    async def outlook_token(request: Request) -> Response:
+        try:
+            token = orjson.loads(await request.body()).get("token")
+        except (orjson.JSONDecodeError, AttributeError):
+            return err(400, "bad_body")
+        if not isinstance(token, str) or not (token.strip() or config.outlook_demo):
+            return err(400, "bad_body")
+        return JSON({**await outlook.set_token(token or "demo"), "demo": config.outlook_demo})
+
+    async def outlook_clear(_: Request) -> Response:
+        outlook.clear()
+        return JSON({**outlook.status(), "demo": config.outlook_demo})
+
+    async def outlook_refresh(_: Request) -> Response:
+        return JSON({**await outlook.refresh(), "demo": config.outlook_demo})
+
     async def index(_: Request) -> Response:
         page = config.static_dir / "index.html"
         if not page.is_file():
@@ -191,6 +248,7 @@ def create_app(config: Config, state_dir: Path | None = None) -> Starlette:
         finally:
             stop.set()
             task.cancel()
+            await outlook.close()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
             if mirror and mirror._timer:  # 終了前に写しを済ませる
@@ -207,6 +265,10 @@ def create_app(config: Config, state_dir: Path | None = None) -> Starlette:
         Route("/api/events", events),
         Route("/api/mirror", mirror_status, methods=["GET"]),
         Route("/api/mirror/run", mirror_run, methods=["POST"]),
+        Route("/api/outlook", outlook_status, methods=["GET"]),
+        Route("/api/outlook/token", outlook_token, methods=["PUT"]),
+        Route("/api/outlook/token", outlook_clear, methods=["DELETE"]),
+        Route("/api/outlook/refresh", outlook_refresh, methods=["POST"]),
         Route("/", index),
     ]
     if (config.static_dir / "assets").is_dir():
@@ -224,4 +286,5 @@ def create_app(config: Config, state_dir: Path | None = None) -> Starlette:
     app.state.store = store
     app.state.broker = broker
     app.state.mirror = mirror
+    app.state.outlook = outlook
     return app
