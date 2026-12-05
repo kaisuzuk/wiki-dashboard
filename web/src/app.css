@@ -100,26 +100,43 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .link-btn:disabled { color: var(--sub); text-decoration: none; cursor: default; }
 
 .rec-next { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); font-size: 13px; }
-.sched { flex: 1; min-height: 0; overflow: auto; padding: 0 12px 16px; }
-.sched-head { position: sticky; top: 0; z-index: 4; background: var(--pane); padding: 6px 0; display: grid; grid-template-columns: 44px 1fr 1fr; column-gap: 4px; font-size: 12px; font-weight: 700; color: #4a5568; margin-bottom: 4px; }
+
+.rec-row2 { display: flex; gap: 6px; }
+.rec-row2 .seg { flex: none; width: 120px; }
+.rec-select { flex: 1; min-width: 0; font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: #2d3748; }
+.start-btn { padding: 7px 0; font-size: 14px; }
+.rec-notice { margin-top: 6px; font-size: 12px; color: #4a5568; }
+.day-nav { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 4px; }
+.day-label { font-weight: 700; font-size: 14px; }
+.day-today { margin-left: 6px; }
+.view-seg { flex: none; width: 120px; align-self: center; margin-bottom: 6px; }
+.sched { flex: 1; min-height: 0; overflow: auto; padding: 8px 12px 16px 8px; border-top: 1px solid var(--line); }
 .sched-body { position: relative; user-select: none; }
 .sched-hour { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); }
 .sched-hour span { position: absolute; left: 0; top: -8px; background: var(--pane); color: var(--sub); font-size: 11px; padding-right: 4px; }
-.sched-item { position: absolute; z-index: 2; box-sizing: border-box; border-radius: 5px; font-size: 11px; line-height: 1.3; padding: 1px 5px; overflow: hidden; text-align: left; white-space: nowrap; text-overflow: ellipsis; }
-.sched-item.plan { left: 48px; width: calc((100% - 48px) / 2 - 2px); background: #eef1f6; border: 1px solid #c9d2e0; color: #2d3748; }
+.sched-empty { position: absolute; left: 48px; right: 0; top: 70px; color: var(--sub); font-size: 12px; text-align: center; }
+.sched-item { position: absolute; z-index: 2; left: 44px; right: 0; box-sizing: border-box; border-radius: 5px; font-size: 12px; line-height: 1.35; padding: 2px 6px; overflow: hidden; text-align: left; display: flex; flex-direction: column; gap: 1px; border: 1px dashed #b8c2d3; border-left: 3px solid #4a6fb5; background: #e6eaf1; color: #1f2a3d; }
+.sched-item.plan { border-style: solid; border-left-color: #8a96aa; background: #f3f5f9; cursor: pointer; }
 .sched-item.plan:hover { border-color: var(--accent); background: var(--accent-soft); }
 .sched-item.plan.past { opacity: 0.6; }
-.sched-item.actual { left: calc(48px + (100% - 48px) / 2 + 2px); right: 0; background: var(--accent-soft); border: 1px solid var(--accent); color: #1c3a8a; cursor: grab; touch-action: none; }
-.sched-item.actual.meeting { background: #dff2e7; border-color: var(--ok); color: #135c3c; }
-.sched-item.actual.running { border-style: dashed; border-bottom: 0; border-radius: 5px 5px 0 0; }
-.sched-item.actual.dragging { cursor: grabbing; box-shadow: 0 4px 12px rgba(20, 33, 61, 0.25); z-index: 2; }
+.sched-item.actual { cursor: grab; touch-action: none; }
+.sched-item.actual.meeting { background: #e1f0e4; border-color: #9cc7a8; border-left-color: var(--ok); }
+.sched-item.actual.running { border-bottom-style: none; border-radius: 5px 5px 0 0; box-shadow: inset 0 -3px 0 var(--accent-soft); }
+.sched-item.actual.dragging { cursor: grabbing; box-shadow: 0 4px 12px rgba(20, 33, 61, 0.25); z-index: 3; }
 .sched-item.actual.saving { opacity: 0.6; }
-.sched-time { font-variant-numeric: tabular-nums; font-weight: 700; }
-.grip { position: absolute; left: 0; right: 0; height: 5px; cursor: ns-resize; }
+.sched-time { font-size: 11px; color: #4a5568; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sched-title { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge { display: inline-block; font-size: 10px; font-weight: 700; color: #9a4a00; background: #fde6c8; border-radius: 3px; padding: 0 4px; margin-right: 5px; vertical-align: 1px; }
+.grip { position: absolute; left: 0; right: 0; height: 6px; cursor: ns-resize; }
 .grip.top { top: 0; }
 .grip.bottom { bottom: 0; }
-.sched-now { position: absolute; left: 34px; right: 0; border-top: 2px solid var(--warn); z-index: 1; pointer-events: none; }
-.sched-now span { position: absolute; left: -34px; top: -8px; background: var(--pane); color: var(--warn); font-weight: 700; font-size: 11px; }
+.sched-now { position: absolute; left: 36px; right: 0; border-top: 2px solid var(--warn); z-index: 1; pointer-events: none; }
+.sched-now span { position: absolute; left: -36px; top: -8px; background: var(--pane); color: var(--warn); font-weight: 700; font-size: 11px; }
+.sched-foot { flex: none; border-top: 1px solid var(--line); padding: 6px 12px 8px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.sched-total { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #2d3748; }
+.dot { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+.dot.work { background: #4a6fb5; }
+.dot.meeting { background: var(--ok); margin-left: 10px; }
 
 /* ステータスバー */
 .status { display: flex; align-items: center; gap: 16px; background: #e2e7f0; color: #4a5568; padding: 0 12px; height: 26px; font-size: 12px; flex: none; }

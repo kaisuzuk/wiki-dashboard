@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dailyPath, isoWeek, newDaily, parseLog, parsePlan, relatedLink, retime, running, startEntry, stopEntry } from "./worklog";
+import { baseTitle, dailyPath, isoWeek, newDaily, parseLog, parsePlan, relatedLink, retime, running, startEntry, stopEntry } from "./worklog";
 
 const DAILY = `# 2026-12-04
 
@@ -140,5 +140,14 @@ describe("時刻の書き方の揺れ", () => {
   });
   it("作業ログの見出しも ～ を読む", () => {
     expect(parseLog("## 作業ログ\n\n### 10:00～11:00 作業A\n")[0]).toMatchObject({ start: "10:00", end: "11:00" });
+  });
+});
+
+describe("中断", () => {
+  it("中断すると見出しの作業名に（中断）を付ける", () => {
+    let t = startEntry(DAILY, "10:45", { title: "検討", meeting: false, related: null });
+    t = stopEntry(t, "12:29", { pause: true });
+    expect(t).toContain("### 10:45〜12:29 検討（中断）\n");
+    expect(baseTitle("検討（中断）")).toBe("検討");
   });
 });

@@ -32,7 +32,11 @@ export type LogBlock = {
 };
 
 export type StartInput = { title: string; meeting: boolean; related: string | null };
-export type StopInput = { progress?: string; remaining?: string };
+export type StopInput = { progress?: string; remaining?: string; pause?: boolean };
+
+export const PAUSED = "（中断）";
+/** 「（中断）」を除いた作業名 */
+export const baseTitle = (t: string) => t.replace(/\s*（中断）$/, "");
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -122,7 +126,8 @@ export function stopEntry(text: string, time: string, input: StopInput = {}): st
   const b = running(text);
   if (!b) return text;
   const lines = text.split("\n");
-  lines[b.line] = `### ${b.start}〜${time} ${b.title}`;
+  const title = input.pause && !b.title.endsWith(PAUSED) ? `${b.title}${PAUSED}` : b.title;
+  lines[b.line] = `### ${b.start}〜${time} ${title}`;
   const set = (name: string, value: string | undefined) => {
     const v = value?.trim();
     if (!v) return;

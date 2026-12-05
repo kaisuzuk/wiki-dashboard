@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { fromMin, toMin, type LogBlock, type PlanItem } from "../worklog";
 
 type Props = {
+  view: "actual" | "plan";
   plan: PlanItem[];
   blocks: LogBlock[];
   now: Date;
+  isToday: boolean;
   busy: boolean;
   ready: boolean;
   onPickPlan: (p: PlanItem) => void;
@@ -14,27 +16,33 @@ type Props = {
 type Mode = "move" | "start" | "end";
 type Drag = { key: number; mode: Mode; y0: number; delta: number; moved: boolean };
 
-const PX = 0.8; // 1分あたりの高さ（1時間 48px、5分 4px）
+const PX = 1; // 1分あたりの高さ（1時間 60px、5分 5px）
 const STEP = 5;
+const LABEL_MIN = 36; // これより低いブロックは時刻の行を省く
 const snap = (m: number) => Math.round(m / STEP) * STEP;
+const unfilled = (v: string) => !v || v === "未記入";
 
 /** 予定と実績のタイムライン（F-39）。実績は上下の端と本体をドラッグして5分単位で調整する。 */
-export function Timeline({ plan, blocks, now, busy, ready, onPickPlan, onRetime, onOpenDaily }: Props) {
+export function Timeline({ view, plan, blocks, now, isToday, busy, ready, onPickPlan, onRetime, onOpenDaily }: Props) {
   const [drag, setDrag] = useState<Drag | null>(null);
   const [saving, setSaving] = useState<{ key: number; start: number; end: number | null } | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const nowMin = now.getHours() * 60 + now.getMinutes();
+  const endOf = (b: LogBlock, s: number) => (b.end !== null ? toMin(b.end) : isToday ? Math.max(nowMin, s + 1) : s);
 
   const times = [...plan.flatMap((p) => [p.start, p.end ?? p.start]), ...blocks.flatMap((b) => [b.start, b.end ?? b.start])].map(toMin);
   const from = Math.min(8, ...times.map((t) => Math.floor(t / 60))) * 60;
-  const to = Math.max(19, ...times.map((t) => Math.ceil(t / 60)), Math.ceil((nowMin + 1) / 60)) * 60;
+  const to = Math.max(19, ...times.map((t) => Math.ceil(t / 60)), isToday ? Math.ceil((nowMin + 1) / 60) : 0) * 60;
   const y = (m: number) => (m - from) * PX;
   const hours = Array.from({ length: (to - from) / 60 + 1 }, (_, i) => from / 60 + i);
 
-  // Daily を読んだら、今の時刻が真ん中に来るようにする
+  // 読み込んだら、今日は今の時刻、ほかの日は最初の記録が見えるようにする
   useEffect(() => {
-    if (ready && box.current) box.current.scrollTop = Math.max(0, y(nowMin) - box.current.clientHeight / 2);
-  }, [ready]);
+    if (!ready || !box.current) return;
+    const first = blocks.length ? toMin(blocks[0].start) : 9 * 60;
+    const target = isToday ? y(nowMin) - box.current.clientHeight / 2 : y(first) - 20;
+    box.current.scrollTop = Math.max(0, target);
+  }, [ready, isToday]);
 
   /** ドラッグ中・保存中の見た目の時刻 */
   const span = (b: LogBlock, key: number): { start: number; end: number | null } => {
@@ -77,60 +85,76 @@ export function Timeline({ plan, blocks, now, busy, ready, onPickPlan, onRetime,
     setSaving(null);
   };
 
+  const empty = view === "actual" ? blocks.length === 0 : plan.length === 0;
+
   return (
     <div class="sched" ref={box}>
-      <div class="sched-head">
-        <span />
-        <span>予定</span>
-        <span>実績</span>
-      </div>
       <div class="sched-body" style={{ height: `${(to - from) * PX + 16}px` }}>
         {hours.map((h) => (
           <div class="sched-hour" key={h} style={{ top: `${y(h * 60)}px` }}>
-            {Math.abs(h * 60 - nowMin) > 12 && <span>{h}:00</span>}
+            {!(isToday && Math.abs(h * 60 - nowMin) <= 12) && <span>{h}:00</span>}
           </div>
         ))}
-        {plan.map((p, i) => {
-          const s = toMin(p.start);
-          const e = p.end ? toMin(p.end) : s + 30;
-          return (
-            <button
-              key={`p${i}`}
-              class={`sched-item plan${e <= nowMin ? " past" : ""}`}
-              style={{ top: `${y(s)}px`, height: `${Math.max((e - s) * PX, 18)}px` }}
-              title={`${p.start}〜${p.end ?? ""} ${p.title}\nクリックでこの予定の記録を始める`}
-              onClick={() => onPickPlan(p)}
-            >
-              <span class="sched-time">{p.start}</span> {p.title}
-            </button>
-          );
-        })}
-        {blocks.map((b) => {
-          const key = b.line;
-          const v = span(b, key);
-          const end = v.end ?? Math.max(nowMin, v.start + 1);
-          const active = drag?.key === key && drag.moved;
-          return (
-            <div
-              key={`b${key}`}
-              class={`sched-item actual${b.meeting ? " meeting" : ""}${b.end === null ? " running" : ""}${active ? " dragging" : ""}${saving?.key === key ? " saving" : ""}`}
-              style={{ top: `${y(v.start)}px`, height: `${Math.max((end - v.start) * PX, 18)}px` }}
-              title={`${b.start}〜${b.end ?? "記録中"} ${b.title}\nドラッグで5分単位に調整、クリックで Daily を開く`}
-              onPointerDown={(e) => down(e, key, b.end === null ? "start" : "move")}
-              onPointerMove={move}
-              onPointerUp={() => up(b, key)}
-              onPointerCancel={() => setDrag(null)}
-            >
-              <span class="grip top" onPointerDown={(e) => down(e, key, "start")} onPointerMove={move} onPointerUp={() => up(b, key)} />
-              <span class="sched-time">
-                {fromMin(v.start)}〜{v.end === null ? "" : fromMin(v.end)}
-              </span>{" "}
-              {b.title}
-              {b.end !== null && <span class="grip bottom" onPointerDown={(e) => down(e, key, "end")} onPointerMove={move} onPointerUp={() => up(b, key)} />}
-            </div>
-          );
-        })}
-        {nowMin >= from && nowMin <= to && (
+        {empty && <div class="sched-empty">{view === "actual" ? "この日の作業ログはまだありません" : "「## 予定」に時刻のある行がありません"}</div>}
+
+        {view === "plan" &&
+          plan.map((p, i) => {
+            const s = toMin(p.start);
+            const e = p.end ? toMin(p.end) : s + 30;
+            const h = Math.max((e - s) * PX, 20);
+            return (
+              <button
+                key={`p${i}`}
+                class={`sched-item plan${isToday && e <= nowMin ? " past" : ""}`}
+                style={{ top: `${y(s)}px`, height: `${h}px` }}
+                title={`${p.start}〜${p.end ?? ""} ${p.title}\nクリックでこの予定の記録を始める`}
+                onClick={() => onPickPlan(p)}
+              >
+                {h >= LABEL_MIN && (
+                  <span class="sched-time">
+                    {p.start}〜{p.end ?? ""}
+                    {p.outlook ? " Outlook" : ""}
+                  </span>
+                )}
+                <span class="sched-title">{p.title}</span>
+              </button>
+            );
+          })}
+
+        {view === "actual" &&
+          blocks.map((b) => {
+            const key = b.line;
+            const v = span(b, key);
+            const end = v.end ?? endOf(b, v.start);
+            const h = Math.max((end - v.start) * PX, 20);
+            const active = drag?.key === key && drag.moved;
+            return (
+              <div
+                key={`b${key}`}
+                class={`sched-item actual${b.meeting ? " meeting" : ""}${b.end === null ? " running" : ""}${active ? " dragging" : ""}${saving?.key === key ? " saving" : ""}`}
+                style={{ top: `${y(v.start)}px`, height: `${h}px` }}
+                title={`${b.start}〜${b.end ?? "記録中"} ${b.title}\n進捗: ${b.progress || "未記入"}\nドラッグで5分単位に調整、クリックで Daily を開く`}
+                onPointerDown={(e) => down(e, key, b.end === null ? "start" : "move")}
+                onPointerMove={move}
+                onPointerUp={() => up(b, key)}
+                onPointerCancel={() => setDrag(null)}
+              >
+                <span class="grip top" onPointerDown={(e) => down(e, key, "start")} onPointerMove={move} onPointerUp={() => up(b, key)} />
+                {(h >= LABEL_MIN || active) && (
+                  <span class="sched-time">
+                    {fromMin(v.start)}〜{v.end === null ? "" : fromMin(v.end)}
+                  </span>
+                )}
+                <span class="sched-title">
+                  {unfilled(b.progress) && <span class="badge">未記入</span>}
+                  {b.title}
+                </span>
+                {b.end !== null && <span class="grip bottom" onPointerDown={(e) => down(e, key, "end")} onPointerMove={move} onPointerUp={() => up(b, key)} />}
+              </div>
+            );
+          })}
+
+        {isToday && nowMin >= from && nowMin <= to && (
           <div class="sched-now" style={{ top: `${y(nowMin)}px` }}>
             <span>{fromMin(nowMin)}</span>
           </div>
