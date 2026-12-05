@@ -3,9 +3,18 @@ import { api, baseName, gitApi, type DiffSource, type DiffSpec } from "../api";
 import { drafts } from "../drafts";
 import { events } from "../events";
 import { rebaseBlock, replaceLines, resolveLink } from "../markdown/blocks";
-import { collapse, diffText, type Op } from "../markdown/diff";
+import { diffText, fold, toRows, type Op, type Row } from "../markdown/diff";
 
 type Props = { spec: DiffSpec; onOpen: (path: string) => void };
+type Prefs = { layout: "split" | "unified"; mode: "preview" | "source"; all: boolean };
+const PREFS = "wikidash.diff";
+function loadPrefs(): Prefs {
+  try {
+    return { layout: "split", mode: "preview", all: false, ...JSON.parse(localStorage.getItem(PREFS) ?? "{}") };
+  } catch {
+    return { layout: "split", mode: "preview", all: false };
+  }
+}
 
 const time = (at?: number) =>
   at ? new Date(at * (at < 1e12 ? 1000 : 1)).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
@@ -40,7 +49,17 @@ async function loadSource(spec: DiffSpec): Promise<DiffSource> {
 export function DiffView({ spec, onOpen }: Props) {
   const [src, setSrc] = useState<DiffSource | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [all, setAll] = useState(false);
+  const [prefs, setPrefsState] = useState<Prefs>(loadPrefs);
+  const setPrefs = (p: Partial<Prefs>) =>
+    setPrefsState((cur) => {
+      const next = { ...cur, ...p };
+      try {
+        localStorage.setItem(PREFS, JSON.stringify(next));
+      } catch {
+        /* 覚えられなくても表示はできる */
+      }
+      return next;
+    });
   const [opened, setOpened] = useState<Set<number>>(new Set());
   const info = describe(spec);
   const live = spec.kind === "head" || spec.kind === "draft"; // 今の内容と比べるものは、変わったら読み直す
@@ -79,7 +98,20 @@ export function DiffView({ spec, onOpen }: Props) {
   );
   const added = ops.filter((o) => o.op === "add").length;
   const removed = ops.filter((o) => o.op === "del").length;
-  const shown = useMemo(() => (all ? ops.map((op) => ({ kind: "op" as const, op })) : collapse(ops)), [ops, all]);
+  const split = prefs.layout === "split";
+  const rows = useMemo(() => toRows(ops), [ops]);
+  const folded = useMemo(
+    () =>
+      split
+        ? prefs.all
+          ? rows.map((item) => ({ kind: "item" as const, item }))
+          : fold(rows, (r: Row) => r.same)
+        : prefs.all
+          ? ops.map((item) => ({ kind: "item" as const, item }))
+          : fold(ops, (o: Op) => o.op === "same"),
+    [ops, rows, split, prefs.all],
+  );
+  useEffect(() => setOpened(new Set()), [split, prefs.all]);
 
   const onClick = (e: MouseEvent) => {
     const a = (e.target as HTMLElement).closest("a");
@@ -89,27 +121,82 @@ export function DiffView({ spec, onOpen }: Props) {
     if (p !== null) onOpen(p);
   };
 
-  const row = (o: Op, key: string | number) => (
-    <div key={key} class={`dl dl-${o.op}`} style={o.unit.indent ? { paddingLeft: `${30 + o.unit.indent * 9}px` } : undefined}>
+  const content = (o: Op) =>
+    prefs.mode === "source" ? (
+      <pre class="dl-src">{o.unit.source}</pre>
+    ) : (
+      <div
+        class={`dl-body md${o.unit.kind.startsWith("trow:") || o.unit.kind === "thead" ? " dl-table" : ""}`}
+        style={o.unit.indent ? { paddingLeft: `${o.unit.indent * 9}px` } : undefined}
+        dangerouslySetInnerHTML={{ __html: o.unit.html }}
+      />
+    );
+
+  const line = (o: Op, key: string | number) => (
+    <div key={key} class={`dl dl-${o.op}`}>
       <span class="dl-sign">{o.op === "add" ? "＋" : o.op === "del" ? "−" : ""}</span>
-      <div class={`dl-body md${o.unit.kind.startsWith("trow:") || o.unit.kind === "thead" ? " dl-table" : ""}`} dangerouslySetInnerHTML={{ __html: o.unit.html }} />
+      {content(o)}
     </div>
   );
 
+  const cell = (o: Op | null, side: "l" | "r") =>
+    o ? (
+      <div class={`dc dc-${o.op}`}>
+        <span class="dl-sign">{o.op === "add" ? "＋" : o.op === "del" ? "−" : ""}</span>
+        {content(o)}
+      </div>
+    ) : (
+      <div class={`dc dc-none dc-${side}`} />
+    );
+
+  const item = (x: Op | Row, key: string | number) =>
+    split ? (
+      <div key={key} class="dr">
+        {cell((x as Row).left, "l")}
+        {cell((x as Row).right, "r")}
+      </div>
+    ) : (
+      line(x as Op, key)
+    );
+
   return (
-    <div class="diff">
+    <div class={`diff${split ? " split" : ""}`}>
       <div class="diff-head">
         <div class="diff-title">
           <span class="diff-kind">{info.title}</span>
-          <button class="diff-path" title="ファイルを開く" onClick={() => onOpen(spec.path)}>
+          <span class="diff-path" title={spec.path}>
             {spec.path}
+          </span>
+          <span class="fill" />
+          <div class="seg diff-seg">
+            <button class={`seg-btn${split ? " on" : ""}`} onClick={() => setPrefs({ layout: "split" })}>
+              左右
+            </button>
+            <button class={`seg-btn${!split ? " on" : ""}`} onClick={() => setPrefs({ layout: "unified" })}>
+              1列
+            </button>
+          </div>
+          <div class="seg diff-seg">
+            <button class={`seg-btn${prefs.mode === "preview" ? " on" : ""}`} onClick={() => setPrefs({ mode: "preview" })}>
+              プレビュー
+            </button>
+            <button class={`seg-btn${prefs.mode === "source" ? " on" : ""}`} onClick={() => setPrefs({ mode: "source" })}>
+              ソース
+            </button>
+          </div>
+          <button class="btn small" onClick={() => onOpen(spec.path)}>
+            ノートを開く
           </button>
         </div>
-        {spec.kind === "claude" && spec.prompt && <div class="diff-prompt" title={spec.prompt}>指示：{spec.prompt}</div>}
         <div class="diff-bar">
-          <span class="diff-legend del">− {info.before}</span>
-          <span class="diff-arrow">→</span>
-          <span class="diff-legend add">＋ {info.after}</span>
+          <span class="diff-sub">
+            {info.before} → {info.after}
+          </span>
+          {spec.kind === "claude" && spec.prompt && (
+            <span class="diff-prompt" title={spec.prompt}>
+              指示：{spec.prompt}
+            </span>
+          )}
           <span class="fill" />
           {src && (
             <span class="diff-count">
@@ -117,24 +204,30 @@ export function DiffView({ spec, onOpen }: Props) {
             </span>
           )}
           <label class="diff-all">
-            <input type="checkbox" checked={all} onChange={(e) => setAll((e.target as HTMLInputElement).checked)} />
-            全体を表示
+            <input type="checkbox" checked={prefs.all} onChange={(e) => setPrefs({ all: (e.target as HTMLInputElement).checked })} />
+            変更のない部分も表示
           </label>
         </div>
+        {split && (
+          <div class="dr dr-head">
+            <div class="diff-legend del">− {info.before}</div>
+            <div class="diff-legend add">＋ {info.after}</div>
+          </div>
+        )}
       </div>
       {error && <div class="note-error">{error}</div>}
       {src && src.before === null && src.after !== null && <div class="diff-note">新しいファイル</div>}
       {src && src.after === null && <div class="diff-note">このファイルは削除されています</div>}
       {src && added + removed === 0 && <div class="diff-note">違いはありません</div>}
       <div class="diff-body" onClick={onClick}>
-        {shown.map((s, i) =>
-          s.kind === "op" ? (
-            row(s.op, i)
+        {folded.map((f, i) =>
+          f.kind === "item" ? (
+            item(f.item, i)
           ) : opened.has(i) ? (
-            s.ops.map((o, k) => row(o, `${i}-${k}`))
+            (f.items as (Op | Row)[]).map((x, k) => item(x, `${i}-${k}`))
           ) : (
             <button key={i} class="dl-gap" onClick={() => setOpened((o) => new Set(o).add(i))}>
-              変わらない {s.ops.length} ブロックを表示
+              変更のない {f.items.length} ブロック（クリックで表示）
             </button>
           ),
         )}

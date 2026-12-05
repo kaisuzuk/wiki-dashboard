@@ -228,3 +228,49 @@ export function collapse(ops: Op[], context = 2): Shown[] {
   if (gap.length) out.push(gap.length === 1 ? { kind: "op", op: gap[0] } : { kind: "gap", ops: gap });
   return out;
 }
+
+/** 左右に並べる行。削除と追加の並びは前から対にして同じ行に置く。 */
+export type Row = { left: Op | null; right: Op | null; same: boolean };
+export function toRows(ops: Op[]): Row[] {
+  const rows: Row[] = [];
+  let k = 0;
+  while (k < ops.length) {
+    const o = ops[k];
+    if (o.op === "same") {
+      rows.push({ left: o, right: o, same: true });
+      k++;
+      continue;
+    }
+    const dels: Op[] = [];
+    const adds: Op[] = [];
+    while (k < ops.length && ops[k].op === "del") dels.push(ops[k++]);
+    while (k < ops.length && ops[k].op === "add") adds.push(ops[k++]);
+    for (let i = 0; i < Math.max(dels.length, adds.length); i++) rows.push({ left: dels[i] ?? null, right: adds[i] ?? null, same: false });
+  }
+  return rows;
+}
+
+/** 変わらない行を、変わった行の前後 context 個を残してまとめる。 */
+export type Folded<T> = { kind: "item"; item: T } | { kind: "gap"; items: T[] };
+export function fold<T>(items: T[], isSame: (t: T) => boolean, context = 2): Folded<T>[] {
+  const near = items.map(() => false);
+  items.forEach((t, i) => {
+    if (isSame(t)) return;
+    for (let k = Math.max(0, i - context); k <= Math.min(items.length - 1, i + context); k++) near[k] = true;
+  });
+  const out: Folded<T>[] = [];
+  let gap: T[] = [];
+  const flush = () => {
+    if (gap.length === 1) out.push({ kind: "item", item: gap[0] });
+    else if (gap.length) out.push({ kind: "gap", items: gap });
+    gap = [];
+  };
+  items.forEach((t, i) => {
+    if (!isSame(t) || near[i]) {
+      flush();
+      out.push({ kind: "item", item: t });
+    } else gap.push(t);
+  });
+  flush();
+  return out;
+}

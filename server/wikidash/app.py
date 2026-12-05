@@ -423,6 +423,12 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         commits = await asyncio.to_thread(git.log, path, 50) if git.exists else []
         return JSON({"commits": commits})
 
+    async def git_file(request: Request) -> Response:
+        path = request.query_params.get("path", "")
+        if not git.exists or not path or not store.is_visible(path):
+            return JSON({"head": None, "entries": []})
+        return JSON(await asyncio.to_thread(git.file_history, path))
+
     async def git_saves(request: Request) -> Response:
         path = request.query_params.get("path") or None
         recs = await asyncio.to_thread(git.records, "saves.jsonl", 300) if git.exists else []
@@ -559,6 +565,7 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         Route("/api/git/commit", git_commit, methods=["POST"]),
         Route("/api/git/log", git_log, methods=["GET"]),
         Route("/api/git/saves", git_saves, methods=["GET"]),
+        Route("/api/git/file", git_file, methods=["GET"]),
         Route("/api/git/claude", git_claude, methods=["GET"]),
         Route("/api/git/source", git_source, methods=["GET"]),
         Route("/api/claude/hook", claude_hook, methods=["POST"]),

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { baseName, gitApi, parentDir, type ChangeKind, type ClaudeTurn, type Commit, type DiffSpec, type GitStatus, type SaveRecord } from "../api";
 import { drafts, type Draft } from "../drafts";
 import { events } from "../events";
+import { refreshGit, useGitStatus } from "../gitStatus";
 
 type Props = { activePath: string | null; onDiff: (spec: DiffSpec) => void };
 type View = "changes" | "claude" | "saves" | "history";
@@ -13,10 +14,10 @@ const VIEWS: { key: View; label: string }[] = [
   { key: "history", label: "履歴" },
 ];
 
-const KIND: Record<ChangeKind, { mark: string; label: string }> = {
-  added: { mark: "＋", label: "追加" },
-  modified: { mark: "●", label: "変更" },
-  deleted: { mark: "−", label: "削除" },
+export const KIND: Record<ChangeKind, { mark: string; label: string }> = {
+  added: { mark: "A", label: "追加" },
+  modified: { mark: "M", label: "変更" },
+  deleted: { mark: "D", label: "削除" },
 };
 
 export const when = (at: number) => {
@@ -46,7 +47,9 @@ function FileRow({ path, kind, time, checked, onCheck, onOpen }: {
 /** 左サイドバーの「変更」：コミット（F-11）と、未保存・Claude の編集・保存履歴・コミットの履歴（F-42）。 */
 export function GitPanel({ activePath, onDiff }: Props) {
   const [view, setView] = useState<View>("changes");
-  const [status, setStatus] = useState<GitStatus | null>(null);
+  const shared = useGitStatus();
+  const [status, setStatus] = useState<GitStatus | null>(shared);
+  useEffect(() => setStatus(shared), [shared]);
   const [unchecked, setUnchecked] = useState<Set<string>>(new Set());
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -62,7 +65,7 @@ export function GitPanel({ activePath, onDiff }: Props) {
   const historyPath = onlyFile && file ? file : undefined;
 
   const refresh = useCallback(() => {
-    gitApi.status().then(setStatus, () => undefined);
+    refreshGit();
     if (view === "claude") gitApi.claude().then(setTurns, () => undefined);
     if (view === "saves") gitApi.saves().then(setSaves, () => undefined);
     if (view === "history") gitApi.log(historyPath).then(setCommits, () => undefined);
@@ -121,7 +124,7 @@ export function GitPanel({ activePath, onDiff }: Props) {
           <p>Wiki の Git 履歴がまだありません。</p>
           <p>履歴は Wiki の外のこのフォルダーに置きます（設定ファイルの [git] dir で変えられます）。</p>
           <code class="g-code">{status.dir}</code>
-          <button class="btn pri" onClick={() => gitApi.init().then(setStatus)}>
+          <button class="btn pri" onClick={() => gitApi.init().then(setStatus).then(refreshGit)}>
             履歴を始める
           </button>
         </div>

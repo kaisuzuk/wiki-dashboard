@@ -89,6 +89,11 @@ export type Commit = { sha: string; at: number; message: string; files: GitChang
 export type GitStatus = { enabled: boolean; dir: string; hooks: boolean; changes: GitChange[]; last: Commit | null };
 export type SaveRecord = { id: string; at: number; path: string; before: string | null; after: string };
 export type ClaudeTurn = { id: string; at: number; end: number; session: string; prompt: string; files: GitChange[] };
+export type HistoryEntry =
+  | { type: "save"; id: string; at: number; added: number; removed: number }
+  | { type: "claude"; id: string; at: number; end?: number; prompt: string; added: number; removed: number }
+  | { type: "commit"; sha: string; at: number; message: string; added: number; removed: number };
+export type FileHistory = { head: { added: number; removed: number } | null; entries: HistoryEntry[] };
 /** 比較タブで開くもの */
 export type DiffSpec =
   | { kind: "head"; path: string }
@@ -107,6 +112,7 @@ export const gitApi = {
     if (!res.ok) throw new Error(body.message ?? body.error ?? String(res.status));
     return body as { sha: string; indexes: string[]; files: string[] };
   },
+  file: (path: string) => fetch(`/api/git/file?path=${encodeURIComponent(path)}`).then(json<FileHistory>),
   log: (path?: string) => fetch(`/api/git/log${path ? `?path=${encodeURIComponent(path)}` : ""}`).then(json<{ commits: Commit[] }>).then((r) => r.commits),
   saves: () => fetch("/api/git/saves").then(json<{ saves: SaveRecord[] }>).then((r) => r.saves),
   claude: () => fetch("/api/git/claude").then(json<{ turns: ClaudeTurn[]; active: number }>),

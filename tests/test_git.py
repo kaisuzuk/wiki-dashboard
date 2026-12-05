@@ -86,3 +86,14 @@ def test_claude_turn_records_changed_files(client, wiki):
 def test_claude_terminal_gets_hook_settings(client):
     claude = client.app.state.terms.get("claude").profile
     assert claude.command[1] == "--settings" and claude.command[2].endswith("claude-settings.json")
+
+
+def test_file_history_merges_with_counts(client, wiki):
+    init(client)
+    client.post("/api/git/commit", json={"paths": ["5_notes/設計メモ.md"], "message": "最初"}, headers=W)
+    f = client.get("/api/file", params={"path": "5_notes/設計メモ.md"}).json()
+    client.put("/api/file", json={"path": f["path"], "text": f["text"] + "追記1\n追記2\n", "baseHash": f["hash"]}, headers=W)
+    h = client.get("/api/git/file", params={"path": "5_notes/設計メモ.md"}).json()
+    assert [e["type"] for e in h["entries"]] == ["save", "commit"]
+    assert (h["entries"][0]["added"], h["entries"][0]["removed"]) == (2, 0)
+    assert h["head"] == {"added": 2, "removed": 0}

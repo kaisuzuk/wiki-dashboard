@@ -82,16 +82,17 @@ Wiki ダッシュボードの開発リポジトリ。
 
 ### Git と比較（`server/wikidash/wiki/git.py`・`server/wikidash/indexes.py`・`web/src/components/GitPanel.tsx`・`DiffView.tsx`）
 
-- 左のアクティビティバーで「エクスプローラー」と「変更と履歴」を切り替える（左サイドバーの幅は同じ）。「変更と履歴」は「変更」「Claude」「保存」「履歴」の4つを切り替える。
+- 左のアクティビティバーで「エクスプローラー」と「変更と履歴」を切り替える（左サイドバーの幅は同じ）。「変更と履歴」は「変更」「Claude」「保存」「履歴」の4つを切り替える。アクティビティバーの数字はコミットしていない変更と未保存の件数（未保存があれば注意の色）。
+- エクスプローラー：コミットしていないファイルに M（変更）・A（追加）・D（削除）、未保存の編集に ●、変更を含むフォルダーに •。下に開いているファイルの「ファイル履歴」（未保存の変更・コミットしていない変更・Claude の編集・保存・コミットを新しい順に、行数の＋−つき。`GET /api/git/file?path=`）。高さは固定で、中だけスクロールする。
 - Wiki の Git 履歴は Wiki の外に置き、`git --git-dir=<履歴> --work-tree=<Wiki>` で扱う。場所は設定ファイルの `[git] dir`。書かなければ Wiki の `.git`、なければ `~/.local/state/wikidash/git/<Wiki の名前>-<番号>.git`。初めは画面の「履歴を始める」で作る。除外フォルダーと隠しファイルは `info/exclude` で外す。
 - 変更：コミットしていないファイルの一覧（＋追加・●変更・−削除）。チェックしたものだけをコミットする（説明が空なら「更新：ファイル名…」）。コミットの前に索引と一覧（`_index.md`）を作り直して一緒に入れる。
 - 未保存：ブロックを編集中で保存していない内容（`web/src/drafts.ts`、localStorage）。タブを切り替えても再読み込みしても残り、ノートを開き直すとそのブロックの編集に戻る。ステータスバーに「未保存 N件」。
 - Claude：Claude Code の応答ごとに、変わったファイルを残す。ダッシュボードのターミナルで動かす `claude` には `--settings <状態フォルダー>/claude-settings.json` を付け、そのフック（UserPromptSubmit・Stop）が `server/wikidash/claude_hook.py` から `POST /api/claude/hook` を呼ぶ。サーバーは応答の始まりと終わりに Wiki 全体の tree を（コミット用とは別のインデックスで）作り、違うファイルを `<履歴>/wikidash/claude.jsonl` に書く。応答中に人が変えたファイルも含まれる。設定の `[git] claude_hooks = false` で付けない。
 - 保存：画面から保存するたびに、保存前と保存後を blob にして `<履歴>/wikidash/saves.jsonl` に書く（`gc.pruneExpire = never`）。
 - 履歴：開いているファイルのコミット（チェックを外すとすべて）。
-- 比較タブ：どの一覧も、押すと上部に比較タブを開く（同じファイルの同じ種類は1つにまとめる）。整形表示のまま、追加は＋の青、削除は−のオレンジ。箇条書きと表は1行ずつ比べ、対になる変更は変わった語にも印を付ける。変わらない部分は前後2ブロックを残してたたむ（「全体を表示」で全部）。
+- 比較タブ：どの一覧も、押すと上部に比較タブを開く（同じファイルの同じ種類は1つにまとめる）。整形表示のまま、追加は＋の青、削除は−のオレンジ。「左右」（前と後を並べ、対になる変更を同じ行に置く）と「1列」、「プレビュー」と「ソース」を切り替えられる（選んだものは覚える）。箇条書きと表は1行ずつ比べ、対になる変更は変わった語にも印を付ける。変わらない部分は前後2ブロックを残してたたむ（「変更のない部分も表示」で全部）。「ノートを開く」でそのファイルへ。
 - 索引と一覧：`1_daily`（週ごとの Daily と Weekly）、`2_projects`（案件の状態・期限・タスクの残り）、`3_tasks`（状態ごとの表）、`4_incidents`・`5_notes`（題名の一覧）の直下に `_index.md`。毎回ファイルから作り直し、変わらなければ書かない。`_` で始まるファイルはホームの集計に入れない。
-- API：`GET /api/git`（状態と変更一覧）、`POST /api/git/init`、`POST /api/git/commit`（`{paths, message}`）、`GET /api/git/log?path=`、`GET /api/git/saves`、`GET /api/git/claude`、`GET /api/git/source?kind=head|commit|save|claude`（比較の前後の本文）。
+- API：`GET /api/git`（状態と変更一覧）、`POST /api/git/init`、`POST /api/git/commit`（`{paths, message}`）、`GET /api/git/log?path=`、`GET /api/git/file?path=`（ファイル履歴）、`GET /api/git/saves`、`GET /api/git/claude`、`GET /api/git/source?kind=head|commit|save|claude`（比較の前後の本文）。
 
 ### ファイルの置き場所（会社PC）
 

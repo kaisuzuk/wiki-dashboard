@@ -214,3 +214,50 @@ class WikiGit:
                "before": self.hash_blob(before) if before is not None else None, "after": self.hash_blob(after)}
         self.append("saves.jsonl", rec)
         return rec
+
+    # --- ファイルごとの履歴 ---
+    EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+    def _numstat(self, *args: str) -> tuple[int, int]:
+        out = self._git("diff", "--numstat", "--no-renames", *args, check=False).decode("utf-8", "replace")
+        add = rem = 0
+        for line in out.splitlines():
+            a, r, *_ = (line.split("\t") + ["0", "0"])
+            add += int(a) if a.isdigit() else 0
+            rem += int(r) if r.isdigit() else 0
+        return add, rem
+
+    def _blob_stat(self, before: str | None, after: str | None) -> tuple[int, int]:
+        empty = self.hash_blob(b"")
+        return self._numstat(before or empty, after or empty)
+
+    def file_history(self, path: str, limit: int = 60) -> dict:
+        """1つのファイルの、コミットしていない変更・保存・Claude の編集・コミットを新しい順に並べる（行数の＋−つき）。"""
+        entries: list[dict] = []
+        for r in self.records("saves.jsonl", 2000):
+            if r.get("path") == path:
+                a, d = self._blob_stat(r.get("before"), r.get("after"))
+                entries.append({"type": "save", "id": r["id"], "at": r["at"], "added": a, "removed": d})
+            if sum(e["type"] == "save" for e in entries) >= limit:
+                break
+        for r in self.records("claude.jsonl", 500):
+            if any(f.get("path") == path for f in r.get("files", [])):
+                a, d = self._numstat(r["before"], r["after"], "--", path)
+                entries.append({"type": "claude", "id": r["id"], "at": r["at"], "end": r.get("end"), "prompt": r.get("prompt", ""),
+                                "added": a, "removed": d})
+        for c in self.log(path, limit):
+            parent = self.parent_of(c["sha"]) or self.EMPTY_TREE
+            a, d = self._numstat(parent, c["sha"], "--", path)
+            entries.append({"type": "commit", "sha": c["sha"], "at": c["at"], "message": c["message"], "added": a, "removed": d})
+        entries.sort(key=lambda e: e["at"], reverse=True)
+        head = None
+        if self._has_head():
+            tracked = self._git("ls-files", "--", path).strip() != b""
+            if tracked:
+                a, d = self._numstat("HEAD", "--", path)
+            else:
+                f = self.wiki / path
+                a, d = (len(f.read_bytes().splitlines()), 0) if f.is_file() else (0, 0)
+            if a or d:
+                head = {"added": a, "removed": d}
+        return {"head": head, "entries": entries[:limit * 2]}

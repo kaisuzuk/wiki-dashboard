@@ -3,6 +3,7 @@ import { api, baseName, diffTab, parseDiffTab, type DiffSpec, type MirrorStatus 
 import { DiffView, diffLabel } from "./components/DiffView";
 import { GitPanel } from "./components/GitPanel";
 import { drafts } from "./drafts";
+import { useGitStatus } from "./gitStatus";
 import { events } from "./events";
 import { Explorer } from "./components/Explorer";
 import { Home } from "./components/Home";
@@ -54,6 +55,8 @@ export function App() {
   }, [layout]);
 
   useEffect(() => drafts.on(() => setUnsaved(drafts.all().length)), []);
+  const git = useGitStatus();
+  const changeCount = (git?.changes.length ?? 0) + unsaved;
 
   const refreshMirror = useCallback(() => api.mirror().then(setMirror, () => undefined), []);
 
@@ -163,11 +166,11 @@ export function App() {
           </button>
           <button class={`act-btn${left === "git" ? " on" : ""}`} title="変更と履歴（コミット・比較）" onClick={() => setLeft("git")}>
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="6" cy="5.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><circle cx="6" cy="18.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><circle cx="18" cy="9" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M6 7.7v8.6M18 11.2c0 4-6 3-11 5.6" fill="none" stroke="currentColor" stroke-width="1.8" /></svg>
-            {unsaved > 0 && <span class="act-badge">{unsaved}</span>}
+            {changeCount > 0 && <span class={`act-badge${unsaved ? " warn" : ""}`} title={`コミットしていない変更 ${git?.changes.length ?? 0}件・未保存 ${unsaved}件`}>{changeCount}</span>}
           </button>
         </nav>
         {left === "files" ? (
-          <Explorer activePath={activeFile} onOpen={openFile} />
+          <Explorer activePath={activeFile} activeTab={layout.active} onOpen={openFile} onDiff={openDiff} />
         ) : (
           <GitPanel activePath={activeFile} onDiff={openDiff} />
         )}
