@@ -24,6 +24,8 @@ Wiki（Markdown）を起点に、AI との協働・タスク管理・記録・�
 4. 設定を置く：`mkdir -p ~/.config/wikidash && cp config.example.toml ~/.config/wikidash/config.toml` を実行し、パスを書き換える
 5. 確認する：`scripts/check.sh`
 
+本物の Wiki のコピーでの確認と、旧ダッシュボードからの乗り換えの手順は [docs/migration-check.md](docs/migration-check.md)。
+
 ## 起動
 
 ```bash
