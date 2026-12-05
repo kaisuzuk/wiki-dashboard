@@ -5,7 +5,7 @@ import { events } from "../events";
 import { addDays, DAYS, md, readItems, RULES, triage, type Entry, type HomeFile, type Item, type Line, type Triage } from "../home";
 import { ymd } from "../worklog";
 
-type Props = { onOpen: (path: string) => void; onStart: (item: Item) => void };
+type Props = { onOpen: (path: string) => void; onStart: (item: Item) => void; review?: number; onReview?: () => void };
 
 const WATCH = /^(1_daily|2_projects|3_tasks)\//;
 const WEEKDAY = "日月火水木金土";
@@ -14,7 +14,7 @@ const dow = (d: string) => {
   return WEEKDAY[new Date(y, m - 1, dd).getDay()];
 };
 
-export function Home({ onOpen, onStart }: Props) {
+export function Home({ onOpen, onStart, review = 0, onReview }: Props) {
   const [files, setFiles] = useState<HomeFile[] | null>(null);
   const [error, setError] = useState(false);
   const [today, setToday] = useState(() => ymd(new Date()));
@@ -49,7 +49,10 @@ export function Home({ onOpen, onStart }: Props) {
           {m}月{d}日<span class="home-dow">（{dow(today)}）</span>
         </h1>
         <p class="home-summary">{files ? summary(t) : "読み込み中…"}</p>
-        <span class="home-later" title="受信箱（STEP 2）、要対応メッセージ（STEP 4）、AI の作業（STEP 1）、今見る資料（STEP 4）">あとで入る欄 4</span>
+        <button class={`home-ai${review ? " has" : ""}`} onClick={onReview} title="AI が書き換えて、まだ確認していないファイル（押すと比較を開く）">
+          AI の確認待ち {review}件
+        </button>
+        <span class="home-later" title="受信箱（STEP 2）、要対応メッセージ（STEP 4）、今見る資料（STEP 4）">あとで入る欄 3</span>
         <button class={`rules-btn${showRules ? " on" : ""}`} onClick={() => setShowRules((v) => !v)}>
           判定の条件
         </button>

@@ -31,6 +31,7 @@ from .config import Config
 from .events import Broker
 from .home import collect as collect_home
 from .indexes import regenerate as regenerate_indexes
+from .review import Review
 from .wiki.git import GitError, WikiGit
 from .term import TermManager
 from .credits import Credits
@@ -192,6 +193,7 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
     if git.exists:
         git.init()  # 除外の設定をそろえる
     claude_turns: dict[str, dict] = {}  # 応答中の Claude Code（session_id → 始まりの tree）
+    review = Review(git)
 
     profiles = config.term_profiles()
     if config.claude_hooks:
@@ -394,7 +396,8 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
             return JSON({**info, "changes": [], "last": None})
         changes = await asyncio.to_thread(git.status)
         last = await asyncio.to_thread(git.log, None, 1)
-        return JSON({**info, "changes": [c.as_dict() for c in changes], "last": last[0] if last else None})
+        pending = await asyncio.to_thread(review.items)
+        return JSON({**info, "changes": [c.as_dict() for c in changes], "last": last[0] if last else None, "review": pending})
 
     async def git_init(_: Request) -> Response:
         await asyncio.to_thread(git.init)
@@ -476,6 +479,9 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
                 if rec is None:
                     return None
                 return {"before": git.blob(rec.get("before")), "after": git.blob(rec.get("after")), "path": rec["path"], "at": rec["at"]}
+            if kind == "review":
+                listed, before = review.base_text(path)
+                return {"before": before, "after": current()} if listed else None
             if kind == "claude":
                 rec = next((r for r in git.records("claude.jsonl", LOG_SCAN) if r.get("id") == q.get("id")), None)
                 if rec is None:
@@ -492,6 +498,56 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
             return err(404, "not_found")
         return JSON({"path": path, **res})
 
+    # --- AI の変更の確認と切り戻し ---
+    async def review_approve(request: Request) -> Response:
+        body = orjson.loads(await request.body() or b"{}")
+        paths = [p for p in body.get("paths", []) if isinstance(p, str)]
+        done = await asyncio.to_thread(review.approve, paths)
+        broker.publish({"type": "git", "what": "review"})
+        return JSON({"approved": done})
+
+    async def review_revert(request: Request) -> Response:
+        """1つのファイルを、AI が書き換える前の内容に戻す。source = review（確認待ち）/ claude（その応答の前）。"""
+        body = orjson.loads(await request.body() or b"{}")
+        path, source = str(body.get("path") or ""), body.get("source", "review")
+        if not git.exists or not store.is_visible(path):
+            return err(404, "not_found")
+
+        def run() -> dict | None:
+            if source == "claude":
+                rec = next((r for r in git.records("claude.jsonl", LOG_SCAN) if r.get("id") == body.get("id")), None)
+                if rec is None or not any(f.get("path") == path for f in rec.get("files", [])):
+                    return None
+                target = review.claude_before(rec, path)
+            else:
+                target, listed = review.restore_to(path)
+                if not listed:
+                    return None
+            file = store.resolve(path)
+            before = file.read_bytes() if file.is_file() else None
+            if target is None:
+                file.unlink(missing_ok=True)
+                h = None
+            else:
+                h = store.write(path, target.decode("utf-8"), store.current_hash(path)).hash
+                git.record_save(path, before, target)
+            if source == "review":
+                review.forget(path)
+            return {"path": path, "deleted": target is None, "hash": h}
+
+        try:
+            res = await asyncio.to_thread(run)
+        except (PathError, Conflict):
+            return err(409, "conflict")
+        except GitError as e:
+            return err(500, "git", message=str(e))
+        if res is None:
+            return err(404, "not_found")
+        if res["hash"]:
+            recent_writes[path] = res["hash"]
+        broker.publish({"type": "git", "what": "review"})
+        return JSON(res)
+
     async def claude_hook(request: Request) -> Response:
         """Claude Code の応答の始まり（UserPromptSubmit）と終わり（Stop）。間に変わったファイルを1件の記録にする。"""
         try:
@@ -507,10 +563,12 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
             after = git.snapshot()
             changes = git.tree_changes(turn["before"], after)
             if changes:
-                git.append("claude.jsonl", {
+                rec = {
                     "id": uuid.uuid4().hex[:12], "at": turn["at"], "end": time.time(), "session": sid[:8],
                     "prompt": turn["prompt"], "before": turn["before"], "after": after,
-                    "files": [c.as_dict() for c in changes]})
+                    "files": [c.as_dict() for c in changes]}
+                git.append("claude.jsonl", rec)
+                review.add_turn(rec)
             return after
 
         try:
@@ -582,6 +640,8 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         Route("/api/git/claude", git_claude, methods=["GET"]),
         Route("/api/git/source", git_source, methods=["GET"]),
         Route("/api/claude/hook", claude_hook, methods=["POST"]),
+        Route("/api/review/approve", review_approve, methods=["POST"]),
+        Route("/api/review/revert", review_revert, methods=["POST"]),
         WebSocketRoute("/api/terminals/{id}", term_ws),
         Route("/", index),
     ]

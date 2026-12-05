@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import type { ComponentChildren } from "preact";
 import { baseName, gitApi, parentDir, type ChangeKind, type ClaudeTurn, type Commit, type DiffSpec, type GitStatus, type SaveRecord } from "../api";
 import { drafts, type Draft } from "../drafts";
 import { events } from "../events";
 import { refreshGit, useGitStatus } from "../gitStatus";
 
-type Props = { activePath: string | null; onDiff: (spec: DiffSpec) => void };
-type View = "changes" | "claude" | "saves" | "history";
+export type GitView = "review" | "changes" | "claude" | "saves" | "history";
+type View = GitView;
+type Props = { activePath: string | null; onDiff: (spec: DiffSpec) => void; view: View; onView: (v: View) => void };
 
 const VIEWS: { key: View; label: string }[] = [
+  { key: "review", label: "確認" },
   { key: "changes", label: "変更" },
   { key: "claude", label: "Claude" },
   { key: "saves", label: "保存" },
@@ -28,8 +31,8 @@ export const when = (at: number) => {
     : d.toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 };
 
-function FileRow({ path, kind, time, checked, onCheck, onOpen }: {
-  path: string; kind?: ChangeKind; time?: string; checked?: boolean; onCheck?: (v: boolean) => void; onOpen: () => void;
+function FileRow({ path, kind, time, checked, onCheck, onOpen, extra }: {
+  path: string; kind?: ChangeKind; time?: string; checked?: boolean; onCheck?: (v: boolean) => void; onOpen: () => void; extra?: ComponentChildren;
 }) {
   return (
     <div class="g-row" title={`${path}\nクリックで比較を開く`}>
@@ -39,14 +42,14 @@ function FileRow({ path, kind, time, checked, onCheck, onOpen }: {
         <span class="g-name">{baseName(path)}</span>
         <span class="g-dir">{parentDir(path)}</span>
       </button>
+      {extra}
       {time && <span class="g-time">{time}</span>}
     </div>
   );
 }
 
 /** 左サイドバーの「変更」：コミット（F-11）と、未保存・Claude の編集・保存履歴・コミットの履歴（F-42）。 */
-export function GitPanel({ activePath, onDiff }: Props) {
-  const [view, setView] = useState<View>("changes");
+export function GitPanel({ activePath, onDiff, view, onView: setView }: Props) {
   const shared = useGitStatus();
   const [status, setStatus] = useState<GitStatus | null>(shared);
   useEffect(() => setStatus(shared), [shared]);
@@ -96,6 +99,20 @@ export function GitPanel({ activePath, onDiff }: Props) {
   }, [notice]);
 
   const changes = status?.changes ?? [];
+  const review = status?.review ?? [];
+
+  const approveAll = async () => {
+    setBusy(true);
+    try {
+      const r = await gitApi.approve(review.map((x) => x.path));
+      setNotice({ text: `${r.approved.length}件を承認しました` });
+      refresh();
+    } catch (e) {
+      setNotice({ text: `承認できませんでした（${(e as Error).message}）`, warn: true });
+    } finally {
+      setBusy(false);
+    }
+  };
   const selected = changes.filter((c) => !unchecked.has(c.path));
 
   const commit = async () => {
@@ -128,6 +145,40 @@ export function GitPanel({ activePath, onDiff }: Props) {
             履歴を始める
           </button>
         </div>
+      );
+    if (view === "review")
+      return (
+        <>
+          <div class="g-commit">
+            <div class="g-hint">
+              AI が書き換えたタスク・案件・ノートです。押すと比較を開き、「承認」か「元に戻す」を選べます。Daily は確認なしで入り、「Claude」の一覧からいつでも戻せます。
+            </div>
+            <button class="btn" disabled={busy || !review.length} onClick={approveAll}>
+              すべて承認（{review.length}件）
+            </button>
+            {notice && <div class={`g-notice${notice.warn ? " warn" : ""}`}>{notice.text}</div>}
+          </div>
+          <div class="g-list">
+            <div class="g-sec">
+              確認待ち <span class={`g-num${review.length ? " warn" : ""}`}>{review.length}</span>
+            </div>
+            {review.length === 0 && <div class="g-none">ありません</div>}
+            {review.map((r) => (
+              <FileRow
+                key={r.path}
+                path={r.path}
+                kind={r.kind}
+                time={when(r.updated)}
+                extra={
+                  <span class="g-stat" title={r.prompts.map((p) => `指示：${p}`).join("\n")}>
+                    <span class="add">＋{r.added}</span> <span class="del">−{r.removed}</span>
+                  </span>
+                }
+                onOpen={() => onDiff({ kind: "review", path: r.path })}
+              />
+            ))}
+          </div>
+        </>
       );
     if (view === "changes")
       return (
@@ -256,6 +307,7 @@ export function GitPanel({ activePath, onDiff }: Props) {
           <button key={v.key} class={`seg-btn${view === v.key ? " on" : ""}`} onClick={() => setView(v.key)}>
             {v.label}
             {v.key === "changes" && changes.length + draftList.length > 0 ? ` ${changes.length + draftList.length}` : ""}
+            {v.key === "review" && review.length > 0 && <span class="g-badge">{review.length}</span>}
           </button>
         ))}
       </div>

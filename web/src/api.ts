@@ -92,7 +92,9 @@ export const termApi = {
 export type ChangeKind = "added" | "modified" | "deleted";
 export type GitChange = { path: string; kind: ChangeKind };
 export type Commit = { sha: string; at: number; message: string; files: GitChange[] };
-export type GitStatus = { enabled: boolean; dir: string; hooks: boolean; changes: GitChange[]; last: Commit | null };
+export type GitStatus = { enabled: boolean; dir: string; hooks: boolean; changes: GitChange[]; last: Commit | null; review?: ReviewItem[] };
+/** AI が変えて、まだ確認していないファイル */
+export type ReviewItem = { path: string; kind: ChangeKind; at: number; updated: number; prompts: string[]; added: number; removed: number };
 export type SaveRecord = { id: string; at: number; path: string; before: string | null; after: string };
 export type ClaudeTurn = { id: string; at: number; end: number; session: string; prompt: string; files: GitChange[] };
 export type HistoryEntry =
@@ -106,7 +108,8 @@ export type DiffSpec =
   | { kind: "commit"; path: string; sha: string; message?: string; at?: number }
   | { kind: "save"; path: string; id: string; at?: number }
   | { kind: "claude"; path: string; id: string; prompt?: string; at?: number }
-  | { kind: "draft"; path: string };
+  | { kind: "draft"; path: string }
+  | { kind: "review"; path: string };
 export type DiffSource = { path: string; before: string | null; after: string | null };
 
 export const gitApi = {
@@ -128,6 +131,13 @@ export const gitApi = {
     if (spec.kind === "save" || spec.kind === "claude") q.set("id", spec.id);
     return fetch(`/api/git/source?${q}`).then(json<DiffSource>);
   },
+  approve: (paths: string[]) =>
+    fetch("/api/review/approve", { method: "POST", headers: WRITE_HEADERS, body: JSON.stringify({ paths }) }).then(json<{ approved: string[] }>),
+  /** AI が書き換える前の内容に戻す。source = review（確認待ち）か claude（その応答の前） */
+  revert: (path: string, source: "review" | "claude" = "review", id?: string) =>
+    fetch("/api/review/revert", { method: "POST", headers: WRITE_HEADERS, body: JSON.stringify({ path, source, id }) }).then(
+      json<{ path: string; deleted: boolean }>,
+    ),
 };
 
 export const DIFF_PREFIX = "diff:";

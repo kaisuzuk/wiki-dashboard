@@ -5,7 +5,7 @@ import { events } from "../events";
 import { rebaseBlock, replaceLines, resolveLink } from "../markdown/blocks";
 import { diffText, fold, toRows, type Op, type Row } from "../markdown/diff";
 
-type Props = { spec: DiffSpec; onOpen: (path: string) => void };
+type Props = { spec: DiffSpec; onOpen: (path: string) => void; onReviewed?: (path: string) => void };
 type Prefs = { layout: "split" | "unified"; mode: "preview" | "source"; all: boolean };
 const PREFS = "wikidash.diff";
 function loadPrefs(): Prefs {
@@ -32,6 +32,8 @@ function describe(spec: DiffSpec): { title: string; before: string; after: strin
       return { title: `Claude の編集 ${time(spec.at)}`, before: "応答の前", after: "応答の後" };
     case "commit":
       return { title: `コミット ${time(spec.at)}${spec.message ? `「${spec.message}」` : ""}`, before: "1つ前のコミット", after: "このコミット" };
+    case "review":
+      return { title: "AI の変更", before: "AI が書き換える前", after: "今のファイル" };
   }
 }
 
@@ -46,7 +48,7 @@ async function loadSource(spec: DiffSpec): Promise<DiffSource> {
 }
 
 /** 整形表示のままの差分（F-14）。追加は＋の青、削除は−のオレンジ。変わらない部分はたたむ。 */
-export function DiffView({ spec, onOpen }: Props) {
+export function DiffView({ spec, onOpen, onReviewed }: Props) {
   const [src, setSrc] = useState<DiffSource | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [prefs, setPrefsState] = useState<Prefs>(loadPrefs);
@@ -62,7 +64,7 @@ export function DiffView({ spec, onOpen }: Props) {
     });
   const [opened, setOpened] = useState<Set<number>>(new Set());
   const info = describe(spec);
-  const live = spec.kind === "head" || spec.kind === "draft"; // 今の内容と比べるものは、変わったら読み直す
+  const live = spec.kind === "head" || spec.kind === "draft" || spec.kind === "review"; // 今の内容と比べるものは、変わったら読み直す
 
   const reload = () =>
     loadSource(spec).then(
@@ -215,6 +217,9 @@ export function DiffView({ spec, onOpen }: Props) {
           </div>
         )}
       </div>
+      {(spec.kind === "review" || spec.kind === "claude") && src && (
+        <ReviewBar spec={spec} isNew={src.before === null} onDone={() => (spec.kind === "review" ? onReviewed?.(spec.path) : reload())} />
+      )}
       {error && <div class="note-error">{error}</div>}
       {src && src.before === null && src.after !== null && <div class="diff-note">新しいファイル</div>}
       {src && src.after === null && <div class="diff-note">このファイルは削除されています</div>}
@@ -236,7 +241,66 @@ export function DiffView({ spec, onOpen }: Props) {
   );
 }
 
+/** AI の変更の「承認」「元に戻す」（F-06）。元に戻すは2回押す。 */
+function ReviewBar({ spec, isNew, onDone }: { spec: Extract<DiffSpec, { kind: "review" | "claude" }>; isNew: boolean; onDone: () => void }) {
+  const [armed, setArmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ text: string; warn?: boolean } | null>(null);
+  useEffect(() => {
+    if (!armed) return;
+    const t = setTimeout(() => setArmed(false), 4000);
+    return () => clearTimeout(t);
+  }, [armed]);
+  const review = spec.kind === "review";
+  const undoLabel = isNew ? "作られたファイルを消す" : review ? "元に戻す" : "この応答の前に戻す";
+
+  const run = async (f: () => Promise<unknown>, done: string) => {
+    setBusy(true);
+    try {
+      await f();
+      setMsg({ text: done });
+      onDone();
+    } catch (e) {
+      setMsg({ text: `できませんでした（${(e as Error).message}）`, warn: true });
+    } finally {
+      setBusy(false);
+      setArmed(false);
+    }
+  };
+  const undo = () => {
+    if (!armed) return setArmed(true);
+    run(
+      () => gitApi.revert(spec.path, spec.kind, spec.kind === "claude" ? spec.id : undefined),
+      isNew ? "ファイルを消しました" : "戻しました。戻す前の内容は「保存」の履歴に残っています",
+    );
+  };
+
+  return (
+    <div class="diff-review">
+      <span class="diff-review-text">
+        {msg ? (
+          <span class={msg.warn ? "warn" : ""}>{msg.text}</span>
+        ) : review ? (
+          <>
+            <b>確認待ち</b>　AI が書き換えた内容です。よければ承認、いらなければ元に戻します。
+          </>
+        ) : (
+          <>このファイルだけを、この応答の前の内容に戻せます（ほかのファイルはそのまま）。</>
+        )}
+      </span>
+      {review && (
+        <button class="btn pri" disabled={busy} onClick={() => run(() => gitApi.approve([spec.path]), "承認しました")}>
+          承認
+        </button>
+      )}
+      <button class={`btn danger${armed ? " armed" : ""}`} disabled={busy} onClick={undo} title="2回押すと戻します">
+        {armed ? "もう一度押すと戻します" : undoLabel}
+      </button>
+    </div>
+  );
+}
+
 export function diffLabel(spec: DiffSpec): string {
-  const mark = { head: "変更", draft: "未保存", save: "保存", claude: "Claude", commit: "履歴" }[spec.kind];
+  const mark = { head: "変更", draft: "未保存", save: "保存", claude: "Claude", commit: "履歴", review: "確認" }[spec.kind];
   return `${mark}：${baseName(spec.path)}`;
 }

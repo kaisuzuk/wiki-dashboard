@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "preact/hooks";
 import { api, baseName, diffTab, parseDiffTab, type DiffSpec, type MirrorStatus } from "./api";
 import { DiffView, diffLabel } from "./components/DiffView";
-import { GitPanel } from "./components/GitPanel";
+import { GitPanel, type GitView } from "./components/GitPanel";
 import { drafts } from "./drafts";
 import { useGitStatus } from "./gitStatus";
 import { events } from "./events";
@@ -25,6 +25,8 @@ type Layout = {
   termH?: number;
   /** 左サイドバーの中身：エクスプローラーか、変更と履歴 */
   left?: "files" | "git";
+  /** 変更と履歴のどれを見ているか */
+  gitView?: GitView;
 };
 
 function loadLayout(): Layout {
@@ -56,7 +58,8 @@ export function App() {
 
   useEffect(() => drafts.on(() => setUnsaved(drafts.all().length)), []);
   const git = useGitStatus();
-  const changeCount = (git?.changes.length ?? 0) + unsaved;
+  const reviewCount = git?.review?.length ?? 0;
+  const changeCount = (git?.changes.length ?? 0) + unsaved + reviewCount;
 
   const refreshMirror = useCallback(() => api.mirror().then(setMirror, () => undefined), []);
 
@@ -97,6 +100,20 @@ export function App() {
   const activeFile = layout.active === HOME ? null : activeSpec ? activeSpec.path : layout.active;
   const left = layout.left ?? "files";
   const setLeft = (v: "files" | "git") => setLayout((l) => ({ ...l, left: v }));
+  const setGitView = (v: GitView) => setLayout((l) => ({ ...l, gitView: v }));
+  /** ホームの「AI の確認待ち」：変更と履歴の「確認」を開き、1件目の比較を出す */
+  const showReview = () => {
+    setLayout((l) => ({ ...l, left: "git", gitView: "review" }));
+    const first = git?.review?.[0];
+    if (first) openDiff({ kind: "review", path: first.path });
+  };
+  /** 確認が済んだら、その比較タブを閉じて次の確認待ちを開く */
+  const reviewed = (path: string) => {
+    const id = diffTab({ kind: "review", path });
+    closeTab(id);
+    const next = git?.review?.find((r) => r.path !== path);
+    if (next) openDiff({ kind: "review", path: next.path });
+  };
 
   const closeTab = (path: string) =>
     setLayout((l) => {
@@ -166,20 +183,24 @@ export function App() {
           </button>
           <button class={`act-btn${left === "git" ? " on" : ""}`} title="変更と履歴（コミット・比較）" onClick={() => setLeft("git")}>
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="6" cy="5.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><circle cx="6" cy="18.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><circle cx="18" cy="9" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M6 7.7v8.6M18 11.2c0 4-6 3-11 5.6" fill="none" stroke="currentColor" stroke-width="1.8" /></svg>
-            {changeCount > 0 && <span class={`act-badge${unsaved ? " warn" : ""}`} title={`コミットしていない変更 ${git?.changes.length ?? 0}件・未保存 ${unsaved}件`}>{changeCount}</span>}
+            {changeCount > 0 && (
+              <span class={`act-badge${unsaved || reviewCount ? " warn" : ""}`} title={`AI の確認待ち ${reviewCount}件・コミットしていない変更 ${git?.changes.length ?? 0}件・未保存 ${unsaved}件`}>
+                {changeCount}
+              </span>
+            )}
           </button>
         </nav>
         {left === "files" ? (
           <Explorer activePath={activeFile} activeTab={layout.active} onOpen={openFile} onDiff={openDiff} />
         ) : (
-          <GitPanel activePath={activeFile} onDiff={openDiff} />
+          <GitPanel activePath={activeFile} onDiff={openDiff} view={layout.gitView ?? "changes"} onView={setGitView} />
         )}
         <div class="center">
           <main class="main">
             {layout.active === HOME ? (
-              <Home onOpen={openFile} onStart={startTask} />
+              <Home onOpen={openFile} onStart={startTask} review={reviewCount} onReview={showReview} />
             ) : activeSpec ? (
-              <DiffView spec={activeSpec} key={layout.active} onOpen={openFile} />
+              <DiffView spec={activeSpec} key={layout.active} onOpen={openFile} onReviewed={reviewed} />
             ) : (
               <NoteView path={layout.active} key={layout.active} onOpen={openFile} />
             )}

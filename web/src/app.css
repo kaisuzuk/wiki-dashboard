@@ -430,3 +430,18 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .dc-none { background: repeating-linear-gradient(135deg, transparent 0 6px, #f0f2f6 6px 7px); border-radius: 6px; }
 .dc .dl-body { min-width: 0; }
 .dl-src { margin: 0; padding: 0.45em 0; font-family: "Cascadia Mono", Menlo, Consolas, monospace; font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* AI の変更の確認（S1-1） */
+.g-stat { flex: none; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.g-stat .add { color: var(--accent); }
+.g-stat .del { color: var(--warn); }
+.g-badge { display: inline-block; min-width: 16px; margin-left: 3px; padding: 0 4px; border-radius: 8px; background: var(--warn); color: #fff; font-size: 10px; font-weight: 700; line-height: 15px; }
+.seg-btn.on .g-badge { background: #fff; color: var(--warn); }
+.diff-review { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--warn-soft); background: #fff7f0; font-size: 13px; }
+.diff-review .diff-review-text { flex: 1; min-width: 0; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diff-review .diff-review-text b { color: var(--warn); }
+.btn.danger { background: #fff; border: 1px solid var(--warn); color: var(--warn); }
+.btn.danger.armed { background: var(--warn); color: #fff; }
+.home-ai { font-size: 12px; white-space: nowrap; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--sub); }
+.home-ai.has { border-color: var(--warn); color: var(--warn); font-weight: 700; }
+.home-ai:hover { background: var(--warn-soft); }
