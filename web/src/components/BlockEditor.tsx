@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "preact/hooks";
+import { useLayoutEffect, useRef } from "preact/hooks";
 import { EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
@@ -19,7 +19,7 @@ export function BlockEditor({ initial, busy, onSave, onCancel }: Props) {
   const handlers = useRef({ onSave, onCancel });
   handlers.current = { onSave, onCancel };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const save = () => {
       handlers.current.onSave(view.current!.state.doc.toString());
       return true;

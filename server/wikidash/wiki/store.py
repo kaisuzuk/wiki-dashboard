@@ -15,6 +15,10 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 TEXT_SUFFIXES = {".md", ".txt", ".csv", ".json", ".yml", ".yaml"}
+IMAGE_TYPES = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+    ".webp": "image/webp", ".bmp": "image/bmp", ".svg": "image/svg+xml",
+}
 _NUM = re.compile(r"(\d+)")
 
 
@@ -116,6 +120,16 @@ class WikiStore:
             raise NotFound(rel)
         data = target.read_bytes()
         return FileData(rel, data.decode("utf-8", errors="replace"), digest(data), target.stat().st_mtime)
+
+    def image(self, rel: str) -> tuple[Path, str]:
+        """画像のファイルと Content-Type。画像の拡張子でなければ PathError。"""
+        target = self.resolve(rel)
+        media = IMAGE_TYPES.get(target.suffix.lower())
+        if media is None:
+            raise PathError(rel)
+        if not target.is_file():
+            raise NotFound(rel)
+        return target, media
 
     def current_hash(self, rel: str) -> str | None:
         target = self.resolve(rel)

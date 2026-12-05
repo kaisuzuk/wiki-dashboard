@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "build:demo": "vite build -c vite.demo.config.ts && node demo/inline.mjs",
+    "build:demo": "node demo/fixture.mjs && vite build -c vite.demo.config.ts && node demo/inline.mjs",
     "test": "vitest run"
   },
   "dependencies": {

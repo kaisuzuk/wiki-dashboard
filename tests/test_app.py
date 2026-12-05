@@ -36,6 +36,23 @@ def test_read_and_write(client):
     assert stale.status_code == 409 and stale.json()["currentHash"] == r.json()["hash"]
 
 
+def test_raw_serves_images_only(client, wiki):
+    r = client.get("/api/raw", params={"path": "_images/画面構成.png"})
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+    assert r.content == (wiki / "_images/画面構成.png").read_bytes()
+    assert client.get("/api/raw", params={"path": "5_notes/設計メモ.md"}).status_code == 400
+    assert client.get("/api/raw", params={"path": "_images/ない.png"}).status_code == 404
+    assert client.get("/api/raw", params={"path": "../secret.png"}).status_code == 400
+    assert client.get("/api/raw", params={"path": "99_secrets/x.png"}).status_code == 400
+
+
+def test_raw_svg_is_sandboxed(client, wiki):
+    (wiki / "_images/図.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>', encoding="utf-8")
+    r = client.get("/api/raw", params={"path": "_images/図.svg"})
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml")
+    assert "sandbox" in r.headers.get_list("content-security-policy")
+
+
 def test_write_requires_header_and_same_origin(client):
     body = {"path": "5_notes/x.md", "text": "x", "baseHash": None}
     assert client.put("/api/file", json=body).status_code == 403

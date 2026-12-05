@@ -4,16 +4,27 @@ type Md = InstanceType<typeof MarkdownIt>;
 /** ノートの表示単位。行番号は 0 始まりで、end は含まない。 */
 export type Block = { start: number; end: number; source: string; html: string };
 
+/** 画像の src を、表示に使う URL に変える（Wiki 内の画像は /api/raw から読む）。 */
+export type ImageSrc = (src: string) => string;
+
 export function createMarkdown(): Md {
   // 生の HTML は表示しない（Wiki 内の文字列をそのまま実行させない）
-  return new MarkdownIt({ html: false, linkify: true, breaks: false });
+  const md = new MarkdownIt({ html: false, linkify: true, breaks: false });
+  const image = md.renderer.rules.image!;
+  md.renderer.rules.image = (tokens, idx, options, env, self) => {
+    const imageSrc = (env as { imageSrc?: ImageSrc }).imageSrc;
+    const src = tokens[idx].attrGet("src");
+    if (imageSrc && src !== null) tokens[idx].attrSet("src", imageSrc(String(src)));
+    return image(tokens, idx, options, env, self);
+  };
+  return md;
 }
 
 const md = createMarkdown();
 
 /** 最上位のブロックごとに、元の行範囲と表示用の HTML に分ける。 */
-export function splitBlocks(text: string, renderer: Md = md): Block[] {
-  const env = {};
+export function splitBlocks(text: string, imageSrc?: ImageSrc, renderer: Md = md): Block[] {
+  const env = { imageSrc };
   const tokens = renderer.parse(text, env);
   const lines = text.split("\n");
   const blocks: Block[] = [];

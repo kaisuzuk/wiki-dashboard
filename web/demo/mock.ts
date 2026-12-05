@@ -3,6 +3,7 @@
  * fetch("/api/...") と EventSource("/api/events") を置き換える。
  */
 import fixture from "./fixture.json";
+import { api } from "../src/api";
 
 const files = new Map<string, { text: string; mtime: number }>(
   Object.entries(fixture as Record<string, string>).map(([p, t]) => [p, { text: t, mtime: Date.now() / 1000 - 3600 }]),
@@ -117,6 +118,10 @@ export function resolveOneDrive() {
 }
 
 function install() {
+  api.rawUrl = (p) => {
+    const t = files.get(p)?.text ?? "";
+    return t.startsWith("data:image/") ? t : "";
+  };
   const realFetch = window.fetch.bind(window);
   (window as unknown as { EventSource: unknown }).EventSource = FakeEventSource;
   window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {

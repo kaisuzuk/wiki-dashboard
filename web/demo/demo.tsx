@@ -3,6 +3,7 @@ import { externalWrite, readText, editOnOneDrive, resolveOneDrive } from "./mock
 import "../src/main";
 
 const DAILY = "1_daily/2026-W49/2026-12-04.md";
+const MEMO = "5_notes/設計メモ.md";
 let count = 0;
 
 const actions: [string, () => void][] = [
@@ -13,6 +14,14 @@ const actions: [string, () => void][] = [
       const block = `\n### 13:${String(10 + count).padStart(2, "0")}〜14:00 AI が書いた作業 ${count}\n\n- 関連: なし\n- 進捗: 子セッションの結果を反映\n- 残課題: 未記入\n`;
       externalWrite(DAILY, readText(DAILY).replace("\n## 下書き（M365 Copilot日報）", `${block}\n## 下書き（M365 Copilot日報）`));
     },
+  ],
+  [
+    "AI が設計メモの最後に1行足す（編集中に試す）",
+    () => externalWrite(MEMO, `${readText(MEMO).trimEnd()}\n\nAI が追記した行 ${++count}\n`),
+  ],
+  [
+    "AI が設計メモの見出しを書き換える（同じブロックを編集中に試す）",
+    () => externalWrite(MEMO, readText(MEMO).replace(/^## 画面構成.*$/m, `## 画面構成（AI が変更 ${++count}）`)),
   ],
   ["AI が 5_notes にノートを作る", () => externalWrite(`5_notes/AIのメモ${++count}.md`, `# AIのメモ ${count}\n\n子セッションが作成したノート。\n`)],
   ["OneDrive 側を直接編集する（写すのを止める例）", () => editOnOneDrive("5_notes/設計メモ.md")],

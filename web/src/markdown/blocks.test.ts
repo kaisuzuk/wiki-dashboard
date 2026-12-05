@@ -59,6 +59,14 @@ describe("rebaseBlock", () => {
   });
 });
 
+describe("画像", () => {
+  it("imageSrc で画像の URL を差し替える", () => {
+    const [b] = splitBlocks("![図](../_images/a.png)\n", (src) => `/api/raw?path=${encodeURIComponent(src)}`);
+    expect(b.html).toContain('src="/api/raw?path=..%2F_images%2Fa.png"');
+    expect(b.html).toContain('alt="図"');
+  });
+});
+
 describe("resolveLink", () => {
   it("ノートの場所を基準に相対リンクを解く", () => {
     expect(resolveLink("1_daily/2026-W49/2026-12-04.md", "../../3_tasks/検索APIの改修.md")).toBe("3_tasks/検索APIの改修.md");

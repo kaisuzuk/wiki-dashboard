@@ -105,6 +105,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .md th, .md td { border: 1px solid var(--line); padding: 4px 10px; }
 .md th { background: var(--pane); }
 .md img { max-width: 100%; }
+.note-image img { max-width: 100%; border: 1px solid #dde3ee; border-radius: 6px; background: #fff; }
 .md-empty { color: var(--sub); padding: 12px; border: 1px dashed var(--line); border-radius: 6px; cursor: text; }
 
 .block-editor { border: 2px solid var(--accent); border-radius: 8px; margin: 0 -10px; overflow: hidden; background: #fff; }

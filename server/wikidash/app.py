@@ -148,6 +148,19 @@ def create_app(config: Config, state_dir: Path | None = None) -> Starlette:
         recent_writes[rel] = f.hash
         return JSON({"path": f.path, "hash": f.hash, "mtime": f.mtime})
 
+    async def raw(request: Request) -> Response:
+        rel = request.query_params.get("path", "")
+        try:
+            target, media = await asyncio.to_thread(store.image, rel)
+        except PathError:
+            return err(400, "bad_path")
+        except NotFound:
+            return err(404, "not_found")
+        headers = {"cache-control": "no-cache"}
+        if media == "image/svg+xml":  # 直接開かれても中のスクリプトは動かさない
+            headers["content-security-policy"] = "sandbox"
+        return FileResponse(target, media_type=media, headers=headers)
+
     async def events(_: Request) -> Response:
         return StreamingResponse(broker.stream(), media_type="text/event-stream",
                                  headers={"cache-control": "no-store", "x-accel-buffering": "no"})
@@ -190,6 +203,7 @@ def create_app(config: Config, state_dir: Path | None = None) -> Starlette:
         Route("/api/tree", tree),
         Route("/api/file", read_file, methods=["GET"]),
         Route("/api/file", write_file, methods=["PUT"]),
+        Route("/api/raw", raw, methods=["GET"]),
         Route("/api/events", events),
         Route("/api/mirror", mirror_status, methods=["GET"]),
         Route("/api/mirror/run", mirror_run, methods=["POST"]),

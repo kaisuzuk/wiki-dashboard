@@ -9,6 +9,7 @@ type Editing = { start: number; end: number; original: string };
 type ConflictState = { mine: string; editing: Editing; base: FileData; latest: FileData };
 
 const isMarkdown = (p: string) => p.toLowerCase().endsWith(".md");
+const isImage = (p: string) => /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(p);
 
 /**
  * ノートを整形して表示し、クリックしたブロックだけを Markdown で編集する（F-40）。
@@ -42,13 +43,14 @@ export function NoteView({ path, onOpen }: Props) {
     setFile(null);
     setEditing(null);
     setConflict(null);
-    reload(false);
+    setError(null);
+    if (!isImage(path)) reload(false);
   }, [path]);
 
   useEffect(
     () =>
       events.on((ev) => {
-        if (ev.type !== "files") return;
+        if (ev.type !== "files" || isImage(path)) return;
         const c = ev.changes.find((x) => x.path === path);
         if (!c) return;
         if (c.kind === "deleted") return setError("このファイルは削除されました");
@@ -59,14 +61,19 @@ export function NoteView({ path, onOpen }: Props) {
     [path, file, editing],
   );
 
-  const blocks = useMemo(() => (file && isMarkdown(path) ? splitBlocks(file.text) : []), [file, path]);
+  const blocks = useMemo(
+    () =>
+      file && isMarkdown(path)
+        ? splitBlocks(file.text, (src) => {
+            const p = resolveLink(path, src);
+            return p === null ? src : api.rawUrl(p);
+          })
+        : [],
+    [file, path],
+  );
 
-  // 画像は Wiki 内のファイルを読み込み、外部リンクは別のタブで開く
+  // 外部リンクは別のタブで開く
   useLayoutEffect(() => {
-    body.current?.querySelectorAll<HTMLImageElement>("img[src]").forEach((img) => {
-      const p = resolveLink(path, img.getAttribute("src")!);
-      if (p !== null) img.src = `/api/raw?path=${encodeURIComponent(p)}`;
-    });
     body.current?.querySelectorAll<HTMLAnchorElement>("a[href]").forEach((a) => {
       if (resolveLink(path, a.getAttribute("href")!) === null && !a.getAttribute("href")!.startsWith("#")) {
         a.target = "_blank";
@@ -169,6 +176,11 @@ export function NoteView({ path, onOpen }: Props) {
             setFile(conflict.latest);
           }}
         />
+      )}
+      {isImage(path) && (
+        <div class="note-image">
+          <img src={api.rawUrl(path)} alt={path} />
+        </div>
       )}
       {file && !isMarkdown(path) && <pre class="note-raw">{file.text}</pre>}
       {file && isMarkdown(path) && (

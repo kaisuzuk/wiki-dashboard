@@ -32,6 +32,8 @@ export const api = {
     if (res.status === 409) throw new ConflictError((await res.json()).currentHash);
     return json<{ path: string; hash: string; mtime: number }>(res);
   },
+  /** 画像の URL。デモではブラウザ内のデータに差し替える */
+  rawUrl: (path: string) => `/api/raw?path=${encodeURIComponent(path)}`,
   mirror: () => fetch("/api/mirror").then(json<MirrorStatus>),
   runMirror: () => fetch("/api/mirror/run", { method: "POST", headers: WRITE_HEADERS }),
 };
