@@ -50,9 +50,9 @@ describe("6区分（サンプル Wiki、今日 = 2026-12-05）", () => {
   });
 });
 
-describe("ホームの整理（今日やる・先に片づける・この先）", () => {
+describe("ホームの整理（今日やる・先に片づける・待ち）", () => {
   const t = () => triage(readItems(fixture(), TODAY), TODAY);
-  it("1件は1か所にだけ出る（期限の帯を除く）", () => {
+  it("1件は1か所にだけ出る", () => {
     const r = t();
     const paths = [...r.today, ...r.attention, ...r.waiting].map((l) => l.item.path);
     expect(new Set(paths).size).toBe(paths.length);

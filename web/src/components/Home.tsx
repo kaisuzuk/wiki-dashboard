@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks"
 import type { ComponentChildren } from "preact";
 import { api } from "../api";
 import { events } from "../events";
-import { addDays, DAYS, daysBetween, md, readItems, RULES, triage, type Entry, type HomeFile, type Item, type Line, type Triage } from "../home";
+import { addDays, DAYS, md, readItems, RULES, triage, type Entry, type HomeFile, type Item, type Line, type Triage } from "../home";
 import { ymd } from "../worklog";
 
 type Props = { onOpen: (path: string) => void; onStart: (item: Item) => void };
@@ -71,7 +71,6 @@ type ViewProps = { t: Triage; today: string; loaded: boolean; showRules: boolean
 const RULE_OF = {
   attention: [RULES.due.rule.replace(/のうち.*$/, "のうち、期限を過ぎたもの"), RULES.check.rule, RULES.stalled.rule],
   today: ["今やること（" + RULES.now.rule + "）と、今日が期限・今日の作業ログに出てきたタスク"],
-  due: [RULES.due.rule],
   waiting: [RULES.waiting.rule + "。確認日が来たものは「先に片づける」へ"],
   projects: [RULES.projects.rule],
 } as const;
@@ -88,10 +87,10 @@ function Rules({ k, on }: { k: keyof typeof RULE_OF; on: boolean }) {
 }
 
 /**
- * 1画面に収まるホーム。上に「この先の7日」の帯、下は左に「今日やる」と「待っているもの・動いている案件」、右に「先に片づける」。
+ * 1画面に収まるホーム。左に「今日やる」と「待っているもの・動いている案件」、右に「先に片づける」。
  * 列の高さから各まとまりに出せる行数を決め、入らない分は「ほか N件」にまとめる。押すとそのまとまりの枠の中だけで全部を見られる。
  */
-function Board({ t, today, loaded, showRules, onOpen, onStart }: ViewProps) {
+function Board({ t, loaded, showRules, onOpen, onStart }: ViewProps) {
   const row = { onOpen, onStart };
   const lines = (ls: Line[]) => ls.map((l) => <Row key={l.item.path} line={l} {...row} />);
   const [left, leftH] = useHeight();
@@ -112,11 +111,6 @@ function Board({ t, today, loaded, showRules, onOpen, onStart }: ViewProps) {
   const common = { showRules, loaded };
   return (
     <div class="board">
-      <section class="block week-block">
-        <h2>この先の{DAYS.due}日</h2>
-        <Rules k="due" on={showRules} />
-        <Week due={t.due} today={today} onOpen={onOpen} />
-      </section>
       <div class="board-main">
         <div class="board-col" ref={left}>
           <Block title="今日やる" n={t.today.length} rules="today" limit={limT} {...common} empty="今日やるタスクはありません。タスクの予定日を今日にするか、状態を doing にすると出ます。">
@@ -229,52 +223,5 @@ function Project({ e, onOpen }: { e: Entry; onOpen: (p: string) => void }) {
         {pg.done}/{pg.total}
       </span>
     </li>
-  );
-}
-
-const WEEK_SHOW = 2; // 帯の1日に出す件数。残りは「+N」
-
-/** この先の期限を、今日から DAYS.due 日後までの帯に置く。過ぎたものは左端の「過ぎた」に置く。 */
-function Week({ due, today, onOpen }: { due: Entry[]; today: string; onOpen: (p: string) => void }) {
-  const days = Array.from({ length: DAYS.due + 1 }, (_, i) => addDays(today, i));
-  const late = due.filter((e) => e.item.due! < today);
-  const cols: { key: string; head: string; sub: string; items: Entry[]; cls: string }[] = [
-    { key: "late", head: "過ぎた", sub: "", items: late, cls: "late" },
-    ...days.map((d, i) => {
-      const w = dow(d);
-      return {
-        key: d,
-        head: i === 0 ? "今日" : `${Number(d.slice(8))}`,
-        sub: w,
-        items: due.filter((e) => e.item.due === d),
-        cls: `${i === 0 ? "today" : ""}${w === "土" || w === "日" ? " off" : ""}`,
-      };
-    }),
-  ];
-  return (
-    <div class="week">
-      {cols.map((c) => {
-        const rest = c.items.slice(WEEK_SHOW);
-        return (
-          <div key={c.key} class={`week-col ${c.cls}`}>
-            <div class="week-head">
-              <b>{c.head}</b>
-              {c.sub && <span>{c.sub}</span>}
-              {c.items.length > 0 && <span class="week-n">{c.items.length}件</span>}
-            </div>
-            {c.items.slice(0, WEEK_SHOW).map((e) => (
-              <button key={e.item.path} class="week-item" title={`${e.item.title}（期限 ${md(e.item.due!)}${c.key === "late" ? `、${daysBetween(e.item.due!, today)}日過ぎ` : ""}）`} onClick={() => onOpen(e.item.path)}>
-                {e.item.title}
-              </button>
-            ))}
-            {rest.length > 0 && (
-              <span class="week-more" title={rest.map((e) => e.item.title).join("\n")}>
-                ほか {rest.length}件
-              </span>
-            )}
-          </div>
-        );
-      })}
-    </div>
   );
 }

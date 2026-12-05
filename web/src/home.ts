@@ -283,16 +283,13 @@ export type Triage = {
   today: Line[];
   /** 先に片づける：期限切れ・要確認・停滞のうち、今日やるに入っていないもの。理由はまとめて1行 */
   attention: Line[];
-  /** この先の期限（過ぎたもの・今日〜DAYS.due 日後）。週の帯に置く */
-  due: Entry[];
   /** 待っているもの（先に片づけるに入ったものは除く） */
   waiting: Line[];
   projects: Entry[];
 };
 
 /**
- * 6区分を「今日やる／先に片づける／この先」の3つに整理する。1件は1か所にだけ出す
- * （期限の帯だけは日付の位置を見せるため、ほかと重なってもよい）。
+ * 6区分を「今日やる／先に片づける／待っているもの／動いている案件」に整理する。1件は1か所にだけ出す。
  */
 export function triage(items: Item[], today: string): Triage {
   const sec = Object.fromEntries(classify(items, today).map((s) => [s.key, s.entries])) as Record<SectionKey, Entry[]>;
@@ -332,5 +329,5 @@ export function triage(items: Item[], today: string): Triage {
       warn: false,
     }));
 
-  return { today: today_, attention, due: sec.due, waiting, projects: sec.projects };
+  return { today: today_, attention, waiting, projects: sec.projects };
 }
