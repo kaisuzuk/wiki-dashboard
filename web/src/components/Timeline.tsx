@@ -80,16 +80,14 @@ export function Timeline({ plan, blocks, now, busy, ready, onPickPlan, onRetime,
   return (
     <div class="sched" ref={box}>
       <div class="sched-head">
-        <span class="sched-col">予定</span>
-        <span class="sched-col">実績</span>
-        <button class="link-btn" onClick={onOpenDaily}>
-          Daily を開く
-        </button>
+        <span />
+        <span>予定</span>
+        <span>実績</span>
       </div>
       <div class="sched-body" style={{ height: `${(to - from) * PX + 16}px` }}>
         {hours.map((h) => (
           <div class="sched-hour" key={h} style={{ top: `${y(h * 60)}px` }}>
-            <span>{h}:00</span>
+            {Math.abs(h * 60 - nowMin) > 12 && <span>{h}:00</span>}
           </div>
         ))}
         {plan.map((p, i) => {
@@ -99,7 +97,7 @@ export function Timeline({ plan, blocks, now, busy, ready, onPickPlan, onRetime,
             <button
               key={`p${i}`}
               class={`sched-item plan${e <= nowMin ? " past" : ""}`}
-              style={{ top: `${y(s)}px`, height: `${Math.max((e - s) * PX, 16)}px` }}
+              style={{ top: `${y(s)}px`, height: `${Math.max((e - s) * PX, 18)}px` }}
               title={`${p.start}〜${p.end ?? ""} ${p.title}\nクリックでこの予定の記録を始める`}
               onClick={() => onPickPlan(p)}
             >
@@ -116,7 +114,7 @@ export function Timeline({ plan, blocks, now, busy, ready, onPickPlan, onRetime,
             <div
               key={`b${key}`}
               class={`sched-item actual${b.meeting ? " meeting" : ""}${b.end === null ? " running" : ""}${active ? " dragging" : ""}${saving?.key === key ? " saving" : ""}`}
-              style={{ top: `${y(v.start)}px`, height: `${Math.max((end - v.start) * PX, 12)}px` }}
+              style={{ top: `${y(v.start)}px`, height: `${Math.max((end - v.start) * PX, 18)}px` }}
               title={`${b.start}〜${b.end ?? "記録中"} ${b.title}\nドラッグで5分単位に調整、クリックで Daily を開く`}
               onPointerDown={(e) => down(e, key, b.end === null ? "start" : "move")}
               onPointerMove={move}

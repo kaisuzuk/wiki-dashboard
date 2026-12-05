@@ -140,6 +140,10 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
     <aside class="right">
       <div class="right-head">
         <span class="pane-title">{date}</span>
+        <span class="fill" />
+        <button class="link-btn" onClick={() => file && onOpen(path)} disabled={!file}>
+          Daily を開く
+        </button>
         <button class="icon-btn" title="閉じる" onClick={onClose}>
           ×
         </button>

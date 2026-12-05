@@ -15,7 +15,7 @@
 
 export const LOG_HEADING = "## 作業ログ";
 const EMPTY = "未記入";
-const HEADING = /^### (\d{1,2}:\d{2})[〜~](\d{1,2}:\d{2})?\s+(.+?)\s*$/;
+const HEADING = /^### (\d{1,2}:\d{2})\s*[〜～~\-–]\s*(\d{1,2}:\d{2})?\s+(.+?)\s*$/;
 const FIELD = /^- (種別|関連|進捗|残課題):\s*(.*)$/;
 
 export type LogBlock = {
@@ -183,7 +183,7 @@ export function startEntry(text: string, time: string, input: StartInput): strin
 
 export type PlanItem = { start: string; end: string | null; title: string; outlook: boolean };
 
-const PLAN_LINE = /^[-*] (\d{1,2}:\d{2})(?:\s*[〜~]\s*(\d{1,2}:\d{2}))?\s+(.+?)\s*$/;
+const PLAN_LINE = /^\s*[-*+] (?:\[[ xX]\] )?(\d{1,2}[:：]\d{2})(?:\s*[〜～~\-–]\s*(\d{1,2}[:：]\d{2}))?\s+(.+?)\s*$/;
 const OUTLOOK = /\s*（Outlook）$/;
 
 /** 「## 予定」節の `- HH:MM〜HH:MM タイトル` を読む。時刻のない行は飛ばす。 */
@@ -195,7 +195,8 @@ export function parsePlan(text: string): PlanItem[] {
   for (let i = start + 1; i < lines.length && !/^## /.test(lines[i]); i++) {
     const m = PLAN_LINE.exec(lines[i]);
     if (!m) continue;
-    items.push({ start: m[1], end: m[2] ?? null, title: m[3].replace(OUTLOOK, ""), outlook: OUTLOOK.test(m[3]) });
+    const t = (v: string) => fromMin(toMin(v.replace("：", ":")));
+    items.push({ start: t(m[1]), end: m[2] ? t(m[2]) : null, title: m[3].replace(OUTLOOK, ""), outlook: OUTLOOK.test(m[3]) });
   }
   return items.sort((a, b) => toMin(a.start) - toMin(b.start));
 }
