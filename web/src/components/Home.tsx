@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { api } from "../api";
 import { events } from "../events";
-import { addDays, classify, DAYS, md, readItems, RULES, STATUS_LABEL, todayTasks, type HomeFile, type Item, type SectionKey } from "../home";
+import { addDays, classify, DAYS, md, readItems, RULES, STATUS_LABEL, todayTasks, type Entry, type HomeFile, type Item, type Section, type SectionKey } from "../home";
 import { ymd } from "../worklog";
 
 type Props = { onOpen: (path: string) => void; onStart: (item: Item) => void };
@@ -142,29 +142,12 @@ export function Home({ onOpen, onStart }: Props) {
                 ×
               </button>
             </div>
-            <div class={`sheet-body${overlay.key === "all" ? " grid" : ""}`}>
-              {sections
-                .filter((s) => overlay.key === "all" || overlay.key === s.key)
-                .map((s) => (
-                  <section key={s.key} class={`sec c-${s.key}`}>
-                    <h3>
-                      {s.label} <span class="card-n">{s.entries.length}</span>
-                    </h3>
-                    {showRules && <p class="rule">{RULES[s.key].rule}</p>}
-                    {s.entries.length === 0 && <p class="empty">なし</p>}
-                    <ul>
-                      {s.entries.map((e) => (
-                        <li key={e.item.path}>
-                          <button class="sec-title" onClick={() => open(e.item.path)}>
-                            <span class="kind">{e.item.kind === "task" ? "タスク" : "案件"}</span>
-                            {e.item.title}
-                          </button>
-                          <span class={`sec-note${e.level ? ` ${e.level}` : ""}`}>{e.note}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </section>
-                ))}
+            <div class="sheet-body">
+              {overlay.key === "all" ? (
+                <Board sections={sections} today={today} showRules={showRules} onOpen={open} onStart={(i) => (setOverlay(null), onStart(i))} />
+              ) : (
+                <SectionView section={sections.find((x) => x.key === overlay.key)!} today={today} showRules={showRules} onOpen={open} onStart={(i) => (setOverlay(null), onStart(i))} />
+              )}
             </div>
           </div>
         </div>
@@ -180,4 +163,133 @@ function Frame({ title, step }: { title: string; step: string }) {
       <p class="empty">{step} で中身を入れます</p>
     </section>
   );
+}
+
+type ViewProps = { today: string; showRules: boolean; onOpen: (path: string) => void; onStart: (item: Item) => void };
+const WEEKDAY = "日月火水木金土";
+const weekday = (d: string) => {
+  const [y, m, dd] = d.split("-").map(Number);
+  return WEEKDAY[new Date(y, m - 1, dd).getDay()];
+};
+
+/**
+ * 6区分をまとめて見る画面。区分の役割ごとに見せ方を変える。
+ * 上段：今やること（行動、いちばん大きく）と、気にかけること（停滞・要確認の警告）
+ * 下段：期限（日付）・他者待ち（相手）・動いている案件（進み具合）
+ * 0件の区分は1行に縮める。
+ */
+function Board({ sections, ...p }: ViewProps & { sections: Section[] }) {
+  const by = Object.fromEntries(sections.map((s) => [s.key, s])) as Record<SectionKey, Section>;
+  const alerts = [by.check, by.stalled];
+  const alertCount = by.check.entries.length + by.stalled.entries.length;
+  return (
+    <div class="board">
+      <div class="board-top">
+        <SectionView section={by.now} {...p} />
+        <div class={`attention${alertCount ? "" : " calm"}`}>
+          <h3 class="attention-head">{alertCount ? `気にかけること ${alertCount}` : "気にかけることはありません"}</h3>
+          {alerts.map((s) => (
+            <SectionView key={s.key} section={s} {...p} />
+          ))}
+        </div>
+      </div>
+      <div class="board-bottom">
+        <SectionView section={by.due} {...p} />
+        <SectionView section={by.waiting} {...p} />
+        <SectionView section={by.projects} {...p} />
+      </div>
+    </div>
+  );
+}
+
+function SectionView({ section: s, today, showRules, onOpen, onStart }: ViewProps & { section: Section }) {
+  const empty = s.entries.length === 0;
+  return (
+    <section class={`sec c-${s.key}${empty ? " empty-sec" : ""}`}>
+      <h3>
+        {s.label} <span class="card-n">{s.entries.length}</span>
+        {empty && <span class="none">なし</span>}
+      </h3>
+      {showRules && <p class="rule">{RULES[s.key].rule}</p>}
+      {!empty && (
+        <ul class={`rows r-${s.key}`}>
+          {s.entries.map((e) => (
+            <li key={e.item.path}>
+              <Row k={s.key} e={e} today={today} onOpen={onOpen} onStart={onStart} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function Title({ e, onOpen }: { e: Entry; onOpen: (p: string) => void }) {
+  return (
+    <button class="sec-title" onClick={() => onOpen(e.item.path)}>
+      {e.item.kind === "project" && <span class="proj-mark">案件</span>}
+      {e.item.title}
+    </button>
+  );
+}
+
+function Row({ k, e, today, onOpen, onStart }: { k: SectionKey; e: Entry; today: string; onOpen: (p: string) => void; onStart: (i: Item) => void }) {
+  const i = e.item;
+  switch (k) {
+    case "now": // 行動：状態と期限、すぐ始められるボタン
+      return (
+        <div class="row-now">
+          <span class={`chip st-${i.status}`}>{i.status ? STATUS_LABEL[i.status] : ""}</span>
+          <Title e={e} onOpen={onOpen} />
+          {i.due && <span class={`due-pill${i.due <= today ? " over" : ""}`}>期限 {md(i.due)}（{weekday(i.due)}）</span>}
+          <button class="task-start" title="右の「今日の時間」に入れる" onClick={() => onStart(i)}>
+            ▶
+          </button>
+        </div>
+      );
+    case "due": // 日付：左に日付、右に残り日数
+      return (
+        <div class="row-due">
+          <span class={`date-box${(e.days ?? 1) <= 0 ? " over" : ""}`}>
+            <b>{md(i.due!)}</b>
+            <small>{weekday(i.due!)}</small>
+          </span>
+          <Title e={e} onOpen={onOpen} />
+          <span class={`left${(e.days ?? 1) <= 0 ? " over" : ""}`}>{e.days! < 0 ? `${-e.days!}日過ぎ` : e.days === 0 ? "今日" : `あと${e.days}日`}</span>
+        </div>
+      );
+    case "waiting": // 相手：誰を待っているかを先に
+      return (
+        <div class="row-wait">
+          <span class="who">{i.waitingFor || "相手が未記入"}</span>
+          <Title e={e} onOpen={onOpen} />
+          <span class="since">{i.followUp ? `確認日 ${md(i.followUp)}` : `動きなし ${e.days}日`}</span>
+        </div>
+      );
+    case "projects": {
+      // 進み具合：完了したタスクの割合と次の期限
+      const pg = e.progress!;
+      return (
+        <div class="row-proj">
+          <Title e={e} onOpen={onOpen} />
+          <span class="bar" title={`${pg.done}/${pg.total} 件完了`}>
+            <span style={{ width: `${pg.total ? (pg.done / pg.total) * 100 : 0}%` }} />
+          </span>
+          <span class="proj-meta">
+            {pg.done}/{pg.total} 完了{pg.next ? ` · 次の期限 ${md(pg.next)}` : ""}
+          </span>
+        </div>
+      );
+    }
+    default: // 停滞・要確認：警告として理由を目立たせる
+      return (
+        <div class="row-alert">
+          <span class="alert-icon">{k === "stalled" ? "⏸" : "!"}</span>
+          <div>
+            <Title e={e} onOpen={onOpen} />
+            <div class="reason">{e.note}</div>
+          </div>
+        </div>
+      );
+  }
 }

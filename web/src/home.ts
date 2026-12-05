@@ -36,7 +36,15 @@ export type Item = {
 };
 
 export type SectionKey = "now" | "due" | "waiting" | "stalled" | "projects" | "check";
-export type Entry = { item: Item; note: string; level?: "warn" | "ok" };
+export type Entry = {
+  item: Item;
+  note: string;
+  level?: "warn" | "ok";
+  /** 期限・停滞・待ちの日数（期限は今日からの日数、過ぎていればマイナス） */
+  days?: number;
+  /** 案件のタスクの進み具合 */
+  progress?: { done: number; total: number; next: string | null };
+}
 export type Section = { key: SectionKey; label: string; entries: Entry[] };
 
 /** 判定に使う日数 */
@@ -214,22 +222,27 @@ export function classify(items: Item[], today: string): Section[] {
       s.now.push({ item: i, note: i.due ? `${why} · 期限 ${md(i.due)}` : why });
     }
     // 期限
-    if (open(i) && i.due && i.due <= addDays(today, DAYS.due)) s.due.push({ item: i, ...dueNote(i.due, today) });
+    if (open(i) && i.due && i.due <= addDays(today, DAYS.due)) s.due.push({ item: i, ...dueNote(i.due, today), days: daysBetween(today, i.due) });
     // 他者待ち
     if (i.status === "waiting") {
       const days = daysBetween(i.lastActive, today);
-      s.waiting.push({ item: i, note: `${i.waitingFor || "待ちの相手が未記入"} · 最後の動きから${days}日` });
+      s.waiting.push({ item: i, note: `${i.waitingFor || "待ちの相手が未記入"} · 最後の動きから${days}日`, days });
     }
     // 停滞
     if (isTask && i.status === "doing") {
       const days = daysBetween(i.lastActive, today);
-      if (days >= DAYS.stalled) s.stalled.push({ item: i, note: `${days}日 手が止まっている（最後 ${md(i.lastActive)}）`, level: "warn" });
+      if (days >= DAYS.stalled) s.stalled.push({ item: i, note: `${days}日 手が止まっている（最後 ${md(i.lastActive)}）`, level: "warn", days });
     }
     // 動いている案件
     if (!isTask && i.status === "doing") {
-      const mine = tasks.filter((t) => t.project === i.path && open(t));
-      const next = mine.map((t) => t.due).filter((d): d is string => !!d).sort()[0];
-      s.projects.push({ item: i, note: `残りタスク ${mine.length}件${next ? ` · 次の期限 ${md(next)}` : ""}` });
+      const all = tasks.filter((t) => t.project === i.path && t.status !== "dropped");
+      const mine = all.filter(open);
+      const next = mine.map((t) => t.due).filter((d): d is string => !!d).sort()[0] ?? null;
+      s.projects.push({
+        item: i,
+        note: `残りタスク ${mine.length}件${next ? ` · 次の期限 ${md(next)}` : ""}`,
+        progress: { done: all.length - mine.length, total: all.length, next },
+      });
     }
     // 要確認
     const reasons: string[] = [];
