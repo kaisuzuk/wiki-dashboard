@@ -17,6 +17,13 @@ target = "/mnt/c/Users/<ユーザー名>/Desktop/workspace/wiki"
 # 最後の変更から写すまでの秒数
 delay_seconds = 180
 
+[git]
+# Wiki の Git 履歴（コミット・保存履歴・Claude の編集の記録）を置くフォルダー。Wiki の外の、OneDrive に写らない場所にする。
+# 書かなければ、Wiki に .git があればそれを使い、なければ ~/.local/state/wikidash/git/<Wiki の名前>-<番号>.git に作る。
+# dir = "~/wiki-history.git"
+# ダッシュボードのターミナルで動かす Claude Code に、応答ごとの編集を記録するフックを付ける（claude --settings）
+# claude_hooks = true
+
 [outlook]
 # true にすると、Outlook の代わりに架空の予定を取り込む（トークンなしで試す）
 # demo = false

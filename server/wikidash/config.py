@@ -51,6 +51,8 @@ class Config:
     poll: bool = False  # ファイル監視を定期確認にする（Windows 側のフォルダー向け）
     outlook_demo: bool = False  # Outlook の代わりに架空の予定を使う（トークンなしで試す）
     terminals: tuple[TermProfile, ...] | None = None  # None のときは Claude Code と Copilot CLI
+    git_dir: Path | None = None  # Wiki の Git 履歴の場所（Wiki の外）。None のときは自動で決める
+    claude_hooks: bool = True  # ダッシュボードのターミナルの Claude Code に、応答ごとの編集記録のフックを付ける
 
     def term_profiles(self) -> tuple[TermProfile, ...]:
         return self.terminals if self.terminals is not None else default_terminals(self.wiki_root)
@@ -108,4 +110,6 @@ def load(argv: list[str] | None = None) -> Config:
         poll=bool(data.get("wiki", {}).get("poll", str(wiki).startswith("/mnt/"))),
         outlook_demo=args.outlook_demo or bool(data.get("outlook", {}).get("demo", False)),
         terminals=_terminals(data.get("terminal", []), wiki),
+        git_dir=_path(data.get("git", {}).get("dir")),
+        claude_hooks=bool(data.get("git", {}).get("claude_hooks", True)),
     )

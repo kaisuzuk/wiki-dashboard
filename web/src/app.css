@@ -36,10 +36,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 /* 本体 */
 .body { flex: 1; display: flex; min-height: 0; }
 .activity { flex: 0 0 44px; background: #e9edf4; border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 12px; padding-top: 12px; }
-.act { width: 22px; height: 22px; border-radius: 5px; background: #aeb8c8; }
-.act.on { background: #e0a33a; }
 
-.explorer { flex: 0 0 260px; border-right: 1px solid var(--line); background: var(--pane); display: flex; flex-direction: column; min-height: 0; }
+.explorer { flex: none; width: 280px; overflow: hidden; border-right: 1px solid var(--line); background: var(--pane); display: flex; flex-direction: column; min-height: 0; }
 .pane-title { font-weight: 700; color: #4a5568; padding: 8px 12px; }
 .tree { overflow: auto; flex: 1; padding-bottom: 12px; }
 .tree-row { display: flex; align-items: center; gap: 4px; height: 26px; padding-right: 8px; cursor: pointer; white-space: nowrap; }
@@ -289,3 +287,84 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .term-note code, .term-note pre { font-family: "Cascadia Mono", Menlo, Consolas, monospace; }
 .term-note pre { background: #1b2a4a; padding: 8px 12px; border-radius: 6px; margin: 0; display: inline-block; }
 .term-exit { position: absolute; right: 12px; bottom: 10px; display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 8px; background: #26365c; color: #eef1f6; font-size: 12px; z-index: 3; }
+
+/* 左のアクティビティバー */
+.act-btn { position: relative; width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; color: #7a869b; }
+.act-btn:hover { background: #dde3ed; color: var(--ink); }
+.act-btn.on { background: #fff; color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.act-badge { position: absolute; top: -3px; right: -4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--warn); color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; }
+
+/* 変更と履歴（左サイドバー）。幅はエクスプローラーと同じ */
+.git-panel { gap: 0; }
+.g-views { margin: 0 10px 8px; flex: none; }
+.g-views .seg-btn { font-size: 12px; padding: 4px 0; white-space: nowrap; }
+.g-commit { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 0 10px 10px; border-bottom: 1px solid var(--line); }
+.g-commit textarea { font: inherit; font-size: 13px; resize: none; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.g-commit textarea:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+.g-hint { font-size: 11px; color: var(--sub); }
+.g-notice { font-size: 12px; color: var(--accent); background: #eef3ff; border-radius: 6px; padding: 4px 8px; }
+.g-notice.warn { color: #6b2e05; background: var(--warn-soft); }
+.g-list { flex: 1; min-height: 0; overflow: auto; padding-bottom: 10px; }
+.g-sec { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: #4a5568; padding: 8px 10px 4px; }
+.g-num { font-weight: 700; color: var(--sub); }
+.g-num.warn { color: var(--warn); }
+.g-none { font-size: 12px; color: var(--sub); padding: 4px 12px; line-height: 1.6; }
+.g-row { display: flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px 0 10px; }
+.g-row:hover { background: #e8ecf3; }
+.g-row input { margin: 0; flex: none; }
+.g-file { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; text-align: left; white-space: nowrap; overflow: hidden; height: 100%; align-items: center; }
+.g-kind { flex: none; width: 14px; text-align: center; font-weight: 700; font-size: 12px; color: var(--sub); }
+.g-kind.added { color: var(--accent); }
+.g-kind.deleted { color: var(--warn); }
+.g-name { overflow: hidden; text-overflow: ellipsis; flex: none; max-width: 70%; }
+.g-dir { font-size: 11px; color: var(--sub); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.g-time { flex: none; font-size: 11px; color: var(--sub); font-variant-numeric: tabular-nums; }
+.g-foot { flex: none; font-size: 11px; color: var(--sub); padding: 6px 10px; border-top: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.g-empty { padding: 4px 12px; font-size: 13px; display: flex; flex-direction: column; gap: 8px; }
+.g-empty p { margin: 0; line-height: 1.6; }
+.g-code { font-size: 11px; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; overflow-wrap: anywhere; }
+.g-turn { border-bottom: 1px solid var(--line); padding: 6px 0 4px; }
+.g-turn-head { display: flex; gap: 8px; align-items: baseline; padding: 0 10px 2px; font-size: 12px; }
+.g-prompt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.g-turn .g-row { padding-left: 18px; }
+.g-live { margin: 6px 10px; font-size: 12px; color: var(--accent); background: #eef3ff; border-radius: 6px; padding: 4px 8px; }
+.g-scope { flex: none; padding: 0 10px 6px; font-size: 12px; color: var(--sub); }
+.g-scope label { display: flex; gap: 6px; align-items: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 比較タブ：整形表示のままの差分。追加は＋の青、削除は−のオレンジ */
+.tab-diff { font-style: italic; }
+.diff { --add: #2f5bd3; --add-bg: #eaf0ff; --add-mark: #c9d8ff; --del: #c2550a; --del-bg: #fdf1e7; --del-mark: #f6d3b6; max-width: 980px; margin: 0 auto; padding: 0 28px 40px; }
+.diff-head { position: sticky; top: 0; z-index: 1; background: var(--bg); padding: 16px 0 10px; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+.diff-title { display: flex; align-items: baseline; gap: 12px; }
+.diff-kind { font-size: 18px; font-weight: 700; }
+.diff-path { color: var(--sub); font-size: 13px; }
+.diff-path:hover { color: var(--accent); text-decoration: underline; }
+.diff-prompt { margin-top: 4px; font-size: 13px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.diff-bar { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: 12px; }
+.diff-legend { padding: 2px 8px; border-radius: 4px; font-weight: 700; }
+.diff-legend.add { background: var(--add-bg); color: var(--add); }
+.diff-legend.del { background: var(--del-bg); color: var(--del); }
+.diff-arrow { color: var(--sub); }
+.diff-count { font-weight: 700; font-variant-numeric: tabular-nums; }
+.diff-count .add { color: var(--add); }
+.diff-count .del { color: var(--del); }
+.diff-all { display: flex; align-items: center; gap: 4px; color: var(--sub); }
+.diff-note { color: var(--sub); font-size: 13px; margin: 4px 0 10px; }
+.dl { position: relative; display: flex; padding: 0 10px 0 30px; border-left: 3px solid transparent; border-radius: 0 6px 6px 0; }
+.dl + .dl { margin-top: 2px; }
+.dl-sign { position: absolute; left: 8px; top: 0.55em; font-weight: 700; font-size: 13px; }
+.dl-body { flex: 1; min-width: 0; }
+.dl-body.md > :first-child { margin-top: 0.35em; }
+.dl-body.md > :last-child { margin-bottom: 0.35em; }
+.dl-body ul, .dl-body ol { margin: 0.2em 0; }
+.dl-same { color: #3d475c; }
+.dl-add { background: var(--add-bg); border-left-color: var(--add); }
+.dl-add .dl-sign { color: var(--add); }
+.dl-del { background: var(--del-bg); border-left-color: var(--del); }
+.dl-del .dl-sign { color: var(--del); }
+.dl-del .dl-body { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--del) 55%, transparent); }
+.dw-add { background: var(--add-mark); border-radius: 3px; }
+.dw-del { background: var(--del-mark); border-radius: 3px; }
+.dl-table table { margin: 0; width: 100%; table-layout: fixed; }
+.dl-gap { display: block; width: 100%; margin: 6px 0; padding: 4px 0; font-size: 12px; color: var(--sub); border: 1px dashed var(--line); border-radius: 6px; }
+.dl-gap:hover { color: var(--accent); border-color: var(--accent); }

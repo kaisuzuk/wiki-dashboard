@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from "preact/hooks";
-import { api, baseName, type MirrorStatus } from "./api";
+import { api, baseName, diffTab, parseDiffTab, type DiffSpec, type MirrorStatus } from "./api";
+import { DiffView, diffLabel } from "./components/DiffView";
+import { GitPanel } from "./components/GitPanel";
+import { drafts } from "./drafts";
 import { events } from "./events";
 import { Explorer } from "./components/Explorer";
 import { Home } from "./components/Home";
@@ -12,7 +15,16 @@ import { TerminalPanel } from "./components/TerminalPanel";
 const HOME = "home";
 const STORE_KEY = "wikidash.layout";
 
-type Layout = { tabs: string[]; active: string; right: boolean; term?: boolean; termTab?: string | null; termH?: number };
+type Layout = {
+  tabs: string[];
+  active: string;
+  right: boolean;
+  term?: boolean;
+  termTab?: string | null;
+  termH?: number;
+  /** 左サイドバーの中身：エクスプローラーか、変更と履歴 */
+  left?: "files" | "git";
+};
 
 function loadLayout(): Layout {
   try {
@@ -30,6 +42,7 @@ export function App() {
   const [wiki, setWiki] = useState("");
   const [mirror, setMirror] = useState<MirrorStatus | null>(null);
   const [termMounted, setTermMounted] = useState(false); // 一度開いたら、閉じてもつないだままにする
+  const [unsaved, setUnsaved] = useState(drafts.all().length);
   const [prefill, setPrefill] = useState<{ title: string; related: string; at: number } | null>(null);
 
   useEffect(() => {
@@ -39,6 +52,8 @@ export function App() {
       /* 保存できない環境では覚えない */
     }
   }, [layout]);
+
+  useEffect(() => drafts.on(() => setUnsaved(drafts.all().length)), []);
 
   const refreshMirror = useCallback(() => api.mirror().then(setMirror, () => undefined), []);
 
@@ -61,6 +76,24 @@ export function App() {
 
   const openFile = (path: string) =>
     setLayout((l) => ({ ...l, tabs: l.tabs.includes(path) ? l.tabs : [...l.tabs, path], active: path }));
+
+  const openDiff = (spec: DiffSpec) => {
+    const id = diffTab(spec);
+    // 同じファイルの同じ種類の比較タブは1つにする（新しい方に置き換える）
+    setLayout((l) => {
+      const same = l.tabs.find((t) => {
+        const s = parseDiffTab(t);
+        return s && s.kind === spec.kind && s.path === spec.path;
+      });
+      const tabs = same ? l.tabs.map((t) => (t === same ? id : t)) : [...l.tabs, id];
+      return { ...l, tabs, active: id };
+    });
+  };
+
+  const activeSpec = parseDiffTab(layout.active);
+  const activeFile = layout.active === HOME ? null : activeSpec ? activeSpec.path : layout.active;
+  const left = layout.left ?? "files";
+  const setLeft = (v: "files" | "git") => setLayout((l) => ({ ...l, left: v }));
 
   const closeTab = (path: string) =>
     setLayout((l) => {
@@ -104,7 +137,10 @@ export function App() {
           {layout.tabs.map((t) => (
             <span class={`tab${layout.active === t ? " on" : ""}`} key={t} title={t}>
               <button class="tab-label" onClick={() => setLayout((l) => ({ ...l, active: t }))}>
-                {baseName(t)}
+                {(() => {
+                  const spec = parseDiffTab(t);
+                  return spec ? <span class="tab-diff">{diffLabel(spec)}</span> : baseName(t);
+                })()}
               </button>
               <button class="tab-close" title="閉じる" onClick={() => closeTab(t)}>
                 ×
@@ -122,13 +158,25 @@ export function App() {
       </header>
       <div class="body">
         <nav class="activity">
-          <span class="act on" title="エクスプローラー" />
+          <button class={`act-btn${left === "files" ? " on" : ""}`} title="エクスプローラー" onClick={() => setLeft("files")}>
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2h8.4A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" fill="none" stroke="currentColor" stroke-width="1.8" /></svg>
+          </button>
+          <button class={`act-btn${left === "git" ? " on" : ""}`} title="変更と履歴（コミット・比較）" onClick={() => setLeft("git")}>
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="6" cy="5.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><circle cx="6" cy="18.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><circle cx="18" cy="9" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M6 7.7v8.6M18 11.2c0 4-6 3-11 5.6" fill="none" stroke="currentColor" stroke-width="1.8" /></svg>
+            {unsaved > 0 && <span class="act-badge">{unsaved}</span>}
+          </button>
         </nav>
-        <Explorer activePath={layout.active === HOME ? null : layout.active} onOpen={openFile} />
+        {left === "files" ? (
+          <Explorer activePath={activeFile} onOpen={openFile} />
+        ) : (
+          <GitPanel activePath={activeFile} onDiff={openDiff} />
+        )}
         <div class="center">
           <main class="main">
             {layout.active === HOME ? (
               <Home onOpen={openFile} onStart={startTask} />
+            ) : activeSpec ? (
+              <DiffView spec={activeSpec} key={layout.active} onOpen={openFile} />
             ) : (
               <NoteView path={layout.active} key={layout.active} onOpen={openFile} />
             )}
@@ -144,9 +192,16 @@ export function App() {
             />
           )}
         </div>
-        {layout.right && <RightSidebar prefill={prefill} onClose={toggleRight} onOpen={openFile} activePath={layout.active === HOME ? null : layout.active} />}
+        {layout.right && <RightSidebar prefill={prefill} onClose={toggleRight} onOpen={openFile} activePath={activeFile} />}
       </div>
-      <StatusBar connected={connected} wiki={wiki} mirror={mirror} onRunMirror={() => api.runMirror().then(refreshMirror)} />
+      <StatusBar
+        connected={connected}
+        wiki={wiki}
+        mirror={mirror}
+        unsaved={unsaved}
+        onUnsaved={() => setLeft("git")}
+        onRunMirror={() => api.runMirror().then(refreshMirror)}
+      />
     </div>
   );
 }

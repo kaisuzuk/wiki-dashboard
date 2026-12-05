@@ -4,7 +4,11 @@ export type FileChange = { kind: "added" | "modified" | "deleted"; path: string;
 export type MirrorEvent = { type: "mirror"; at: number; copied: string[]; deleted: string[]; conflicts: string[] };
 export type OutlookEvent = { start: string; end: string; title: string; teams: string | null };
 export type OutlookStatus = { connected: boolean; expired: boolean; fetchedAt: number | null; error: string | null; events: OutlookEvent[]; demo?: boolean };
-export type ServerEvent = { type: "files"; changes: FileChange[] } | MirrorEvent | ({ type: "outlook" } & OutlookStatus);
+export type ServerEvent =
+  | { type: "files"; changes: FileChange[] }
+  | MirrorEvent
+  | ({ type: "outlook" } & OutlookStatus)
+  | { type: "git"; what: string };
 export type MirrorStatus = { target: string | null; lastSync?: number | null; pending?: boolean; conflicts?: string[] };
 
 const WRITE_HEADERS = { "content-type": "application/json", "x-wikidash": "1" };
@@ -78,3 +82,49 @@ export const termApi = {
   url: (id: string, cols: number, rows: number) =>
     `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/terminals/${encodeURIComponent(id)}?cols=${cols}&rows=${rows}`,
 };
+
+export type ChangeKind = "added" | "modified" | "deleted";
+export type GitChange = { path: string; kind: ChangeKind };
+export type Commit = { sha: string; at: number; message: string; files: GitChange[] };
+export type GitStatus = { enabled: boolean; dir: string; hooks: boolean; changes: GitChange[]; last: Commit | null };
+export type SaveRecord = { id: string; at: number; path: string; before: string | null; after: string };
+export type ClaudeTurn = { id: string; at: number; end: number; session: string; prompt: string; files: GitChange[] };
+/** 比較タブで開くもの */
+export type DiffSpec =
+  | { kind: "head"; path: string }
+  | { kind: "commit"; path: string; sha: string; message?: string; at?: number }
+  | { kind: "save"; path: string; id: string; at?: number }
+  | { kind: "claude"; path: string; id: string; prompt?: string; at?: number }
+  | { kind: "draft"; path: string };
+export type DiffSource = { path: string; before: string | null; after: string | null };
+
+export const gitApi = {
+  status: () => fetch("/api/git").then(json<GitStatus>),
+  init: () => fetch("/api/git/init", { method: "POST", headers: WRITE_HEADERS }).then(json<GitStatus>),
+  async commit(paths: string[], message: string) {
+    const res = await fetch("/api/git/commit", { method: "POST", headers: WRITE_HEADERS, body: JSON.stringify({ paths, message }) });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.message ?? body.error ?? String(res.status));
+    return body as { sha: string; indexes: string[]; files: string[] };
+  },
+  log: (path?: string) => fetch(`/api/git/log${path ? `?path=${encodeURIComponent(path)}` : ""}`).then(json<{ commits: Commit[] }>).then((r) => r.commits),
+  saves: () => fetch("/api/git/saves").then(json<{ saves: SaveRecord[] }>).then((r) => r.saves),
+  claude: () => fetch("/api/git/claude").then(json<{ turns: ClaudeTurn[]; active: number }>),
+  source: (spec: Exclude<DiffSpec, { kind: "draft" }>) => {
+    const q = new URLSearchParams({ kind: spec.kind, path: spec.path });
+    if (spec.kind === "commit") q.set("sha", spec.sha);
+    if (spec.kind === "save" || spec.kind === "claude") q.set("id", spec.id);
+    return fetch(`/api/git/source?${q}`).then(json<DiffSource>);
+  },
+};
+
+export const DIFF_PREFIX = "diff:";
+export const diffTab = (spec: DiffSpec) => DIFF_PREFIX + JSON.stringify(spec);
+export function parseDiffTab(tab: string): DiffSpec | null {
+  if (!tab.startsWith(DIFF_PREFIX)) return null;
+  try {
+    return JSON.parse(tab.slice(DIFF_PREFIX.length)) as DiffSpec;
+  } catch {
+    return null;
+  }
+}

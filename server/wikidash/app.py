@@ -4,8 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import datetime as dt
+import hashlib
 import logging
+import shlex
+import sys
+import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +30,8 @@ from . import __version__
 from .config import Config
 from .events import Broker
 from .home import collect as collect_home
+from .indexes import regenerate as regenerate_indexes
+from .wiki.git import GitError, WikiGit
 from .term import TermManager
 from .outlook import Event, Outlook, demo_fetch, graph_fetch, merge_plan
 from .wiki.mirror import Mirror
@@ -97,8 +105,38 @@ def daily_path(day: dt.date) -> str:
     return f"1_daily/{year}-W{week:02d}/{day.isoformat()}.md"
 
 
+LOG_SCAN = 2000  # 保存履歴・Claude の編集の記録を id で探す範囲
+
+
+def default_message(files: list[str]) -> str:
+    names = [Path(f).stem for f in files if not f.endswith("/_index.md")] or [Path(f).stem for f in files]
+    head = "、".join(names[:3])
+    return f"更新：{head}" + (f" ほか{len(names) - 3}件" if len(names) > 3 else "")
+
+
 TEMPLATE = "_templates/daily.md"
 DEFAULT_DAILY = "# {{date}}\n\n## 予定\n\n## 作業ログ\n\n## 下書き（M365 Copilot日報）\n"
+
+
+def git_dir_for(config: Config, state_dir: Path) -> Path:
+    """Wiki の Git 履歴の場所。設定 → Wiki の .git → 状態フォルダーの順に決める。"""
+    if config.git_dir:
+        return config.git_dir
+    if (config.wiki_root / ".git").is_dir():
+        return config.wiki_root / ".git"
+    tag = hashlib.sha256(str(config.wiki_root).encode()).hexdigest()[:6]
+    return state_dir / "git" / f"{config.wiki_root.name}-{tag}.git"
+
+
+def claude_settings(state_dir: Path, port: int) -> Path:
+    """Claude Code に渡す設定（応答の始まりと終わりをダッシュボードに知らせるフック）を書く。"""
+    hook = Path(__file__).with_name("claude_hook.py")
+    command = f"{shlex.quote(sys.executable)} {shlex.quote(str(hook))} {port}"
+    entry = [{"hooks": [{"type": "command", "command": command, "timeout": 30}]}]
+    path = state_dir / "claude-settings.json"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(orjson.dumps({"hooks": {"UserPromptSubmit": entry, "Stop": entry}}, option=orjson.OPT_INDENT_2))
+    return path
 
 
 def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None) -> Starlette:
@@ -149,7 +187,20 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
     async def on_outlook_events(events: list[Event]) -> None:
         await asyncio.to_thread(write_today_plan, events)
 
-    terms = TermManager(config.term_profiles())
+    git = WikiGit(config.wiki_root, git_dir_for(config, state_dir), config.excludes, store.is_visible)
+    if git.exists:
+        git.init()  # 除外の設定をそろえる
+    claude_turns: dict[str, dict] = {}  # 応答中の Claude Code（session_id → 始まりの tree）
+
+    profiles = config.term_profiles()
+    if config.claude_hooks:
+        settings = claude_settings(state_dir, config.port)
+        profiles = tuple(
+            dataclasses.replace(p, command=(p.command[0], "--settings", str(settings), *p.command[1:]))
+            if Path(p.command[0]).name == "claude" else p
+            for p in profiles
+        )
+    terms = TermManager(profiles)
 
     outlook = Outlook(outlook_fetch or (demo_fetch if config.outlook_demo else graph_fetch), on_outlook_events, broker.publish)
 
@@ -183,13 +234,24 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         rel, text, base = body.get("path", ""), body.get("text"), body.get("baseHash")
         if not isinstance(text, str):
             return err(400, "bad_body")
+        def write():
+            target = store.resolve(rel)
+            before = target.read_bytes() if target.is_file() else None
+            return before, store.write(rel, text, base)
+
         try:
-            f = await asyncio.to_thread(store.write, rel, text, base)
+            before, f = await asyncio.to_thread(write)
         except PathError:
             return err(400, "bad_path")
         except Conflict as c:
             return err(409, "conflict", currentHash=c.current_hash)
         recent_writes[rel] = f.hash
+        if git.exists:  # 保存履歴
+            try:
+                await asyncio.to_thread(git.record_save, rel, before, text.encode("utf-8"))
+                broker.publish({"type": "git", "what": "save"})
+            except GitError as e:
+                log.warning("保存履歴を残せない: %s", e)
         return JSON({"path": f.path, "hash": f.hash, "mtime": f.mtime})
 
     async def raw(request: Request) -> Response:
@@ -316,6 +378,141 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
             sender.cancel()
             s.listeners.discard(listener)
 
+    # --- Git と比較 ---
+    async def git_status(_: Request) -> Response:
+        info = {"enabled": git.exists, "dir": str(git.git_dir), "hooks": config.claude_hooks}
+        if not git.exists:
+            return JSON({**info, "changes": [], "last": None})
+        changes = await asyncio.to_thread(git.status)
+        last = await asyncio.to_thread(git.log, None, 1)
+        return JSON({**info, "changes": [c.as_dict() for c in changes], "last": last[0] if last else None})
+
+    async def git_init(_: Request) -> Response:
+        await asyncio.to_thread(git.init)
+        broker.publish({"type": "git", "what": "init"})
+        return await git_status(_)
+
+    async def git_commit(request: Request) -> Response:
+        if not git.exists:
+            return err(400, "no_repo")
+        try:
+            body = orjson.loads(await request.body())
+        except orjson.JSONDecodeError:
+            return err(400, "bad_body")
+        paths, message = body.get("paths"), str(body.get("message") or "").strip()
+        if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths) or not paths:
+            return err(400, "bad_body")
+        if any(not store.is_visible(p) or p.startswith("/") or ".." in p.split("/") for p in paths):
+            return err(400, "bad_path")
+
+        def run():
+            indexes = regenerate_indexes(store)  # 索引と一覧を作り直してから入れる
+            files = sorted(set(paths) | set(indexes))
+            msg = message or default_message(files)
+            return git.commit(files, msg), indexes, files
+
+        try:
+            sha, indexes, files = await asyncio.to_thread(run)
+        except GitError as e:
+            return err(409 if str(e) == "nothing_to_commit" else 500, "git", message=str(e))
+        broker.publish({"type": "git", "what": "commit"})
+        return JSON({"sha": sha, "indexes": indexes, "files": files})
+
+    async def git_log(request: Request) -> Response:
+        path = request.query_params.get("path") or None
+        commits = await asyncio.to_thread(git.log, path, 50) if git.exists else []
+        return JSON({"commits": commits})
+
+    async def git_saves(request: Request) -> Response:
+        path = request.query_params.get("path") or None
+        recs = await asyncio.to_thread(git.records, "saves.jsonl", 300) if git.exists else []
+        if path:
+            recs = [r for r in recs if r.get("path") == path]
+        return JSON({"saves": recs[:200]})
+
+    async def git_claude(_: Request) -> Response:
+        recs = await asyncio.to_thread(git.records, "claude.jsonl", 100) if git.exists else []
+        return JSON({"turns": recs, "active": len(claude_turns)})
+
+    async def git_source(request: Request) -> Response:
+        """比較の前後の本文。kind = head（コミット済み↔今）/ commit / save / claude。"""
+        q = request.query_params
+        kind, path = q.get("kind", ""), q.get("path", "")
+        if not git.exists:
+            return err(400, "no_repo")
+
+        def current() -> str | None:
+            try:
+                return store.read(path).text
+            except (NotFound, PathError):
+                return None
+
+        def run() -> dict | None:
+            if kind == "head":
+                return {"before": git.show("HEAD", path), "after": current()}
+            if kind == "commit":
+                sha = q.get("sha", "")
+                if not sha.isalnum():
+                    return None
+                parent = git.parent_of(sha)
+                return {"before": git.show(parent, path) if parent else None, "after": git.show(sha, path)}
+            if kind == "save":
+                rec = next((r for r in git.records("saves.jsonl", LOG_SCAN) if r.get("id") == q.get("id")), None)
+                if rec is None:
+                    return None
+                return {"before": git.blob(rec.get("before")), "after": git.blob(rec.get("after")), "path": rec["path"], "at": rec["at"]}
+            if kind == "claude":
+                rec = next((r for r in git.records("claude.jsonl", LOG_SCAN) if r.get("id") == q.get("id")), None)
+                if rec is None:
+                    return None
+                return {"before": git.show(rec["before"], path), "after": git.show(rec["after"], path), "at": rec["at"],
+                        "prompt": rec.get("prompt", "")}
+            return None
+
+        try:
+            res = await asyncio.to_thread(run)
+        except GitError as e:
+            return err(500, "git", message=str(e))
+        if res is None:
+            return err(404, "not_found")
+        return JSON({"path": path, **res})
+
+    async def claude_hook(request: Request) -> Response:
+        """Claude Code の応答の始まり（UserPromptSubmit）と終わり（Stop）。間に変わったファイルを1件の記録にする。"""
+        try:
+            body = orjson.loads(await request.body())
+        except orjson.JSONDecodeError:
+            return err(400, "bad_body")
+        if not git.exists:
+            return JSON({"ok": False})
+        event, sid = body.get("hook_event_name"), str(body.get("session_id") or "")
+
+        def finish(turn: dict) -> str:
+            """応答の終わり。始まりから変わったファイルがあれば記録する。終わりの tree を返す。"""
+            after = git.snapshot()
+            changes = git.tree_changes(turn["before"], after)
+            if changes:
+                git.append("claude.jsonl", {
+                    "id": uuid.uuid4().hex[:12], "at": turn["at"], "end": time.time(), "session": sid[:8],
+                    "prompt": turn["prompt"], "before": turn["before"], "after": after,
+                    "files": [c.as_dict() for c in changes]})
+            return after
+
+        try:
+            if event == "UserPromptSubmit":
+                prev = claude_turns.pop(sid, None)  # 中断して Stop が来なかった応答は、ここで閉じる
+                tree = await asyncio.to_thread(finish, prev) if prev else await asyncio.to_thread(git.snapshot)
+                claude_turns[sid] = {"at": time.time(), "before": tree, "prompt": str(body.get("prompt") or "")[:300]}
+                broker.publish({"type": "git", "what": "claude-start"})
+            elif event == "Stop":
+                turn = claude_turns.pop(sid, None)
+                if turn:
+                    await asyncio.to_thread(finish, turn)
+                broker.publish({"type": "git", "what": "claude"})
+        except GitError as e:
+            log.warning("Claude の編集を記録できない: %s", e)
+        return JSON({"ok": True})
+
     async def index(_: Request) -> Response:
         page = config.static_dir / "index.html"
         if not page.is_file():
@@ -357,6 +554,14 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         Route("/api/outlook/token", outlook_clear, methods=["DELETE"]),
         Route("/api/outlook/refresh", outlook_refresh, methods=["POST"]),
         Route("/api/terminals", term_list, methods=["GET"]),
+        Route("/api/git", git_status, methods=["GET"]),
+        Route("/api/git/init", git_init, methods=["POST"]),
+        Route("/api/git/commit", git_commit, methods=["POST"]),
+        Route("/api/git/log", git_log, methods=["GET"]),
+        Route("/api/git/saves", git_saves, methods=["GET"]),
+        Route("/api/git/claude", git_claude, methods=["GET"]),
+        Route("/api/git/source", git_source, methods=["GET"]),
+        Route("/api/claude/hook", claude_hook, methods=["POST"]),
         WebSocketRoute("/api/terminals/{id}", term_ws),
         Route("/", index),
     ]
@@ -377,4 +582,5 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
     app.state.mirror = mirror
     app.state.outlook = outlook
     app.state.terms = terms
+    app.state.git = git
     return app

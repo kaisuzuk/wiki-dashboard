@@ -10,14 +10,16 @@ type Props = {
   busy: boolean;
   onSave: (text: string) => void;
   onCancel: () => void;
+  /** 書き換えるたびに呼ぶ（未保存の編集として覚える） */
+  onChange?: (text: string) => void;
 };
 
 /** 1つのブロックを Markdown のまま編集する。Ctrl/⌘+Enter で保存、Esc で取り消し。 */
-export function BlockEditor({ initial, busy, onSave, onCancel }: Props) {
+export function BlockEditor({ initial, busy, onSave, onCancel, onChange }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
-  const handlers = useRef({ onSave, onCancel });
-  handlers.current = { onSave, onCancel };
+  const handlers = useRef({ onSave, onCancel, onChange });
+  handlers.current = { onSave, onCancel, onChange };
 
   useLayoutEffect(() => {
     const save = () => {
@@ -44,6 +46,9 @@ export function BlockEditor({ initial, busy, onSave, onCancel }: Props) {
           markdown(),
           syntaxHighlighting(defaultHighlightStyle),
           EditorView.lineWrapping,
+          EditorView.updateListener.of((u) => {
+            if (u.docChanged) handlers.current.onChange?.(u.state.doc.toString());
+          }),
         ],
       }),
     });

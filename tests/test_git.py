@@ -1,0 +1,88 @@
+import pytest
+from starlette.testclient import TestClient
+
+from wikidash.app import create_app
+from wikidash.config import Config
+
+W = {"x-wikidash": "1"}
+
+
+@pytest.fixture
+def client(wiki, tmp_path):
+    cfg = Config(wiki_root=wiki, port=8765)
+    with TestClient(create_app(cfg, state_dir=tmp_path / "state"), base_url="http://localhost:8765") as c:
+        yield c
+
+
+def init(client):
+    r = client.post("/api/git/init", headers=W)
+    assert r.status_code == 200 and r.json()["enabled"]
+    return r.json()
+
+
+def test_history_lives_outside_wiki(client, wiki, tmp_path):
+    assert client.get("/api/git").json()["enabled"] is False
+    info = init(client)
+    assert info["dir"].startswith(str(tmp_path / "state"))
+    assert not (wiki / ".git").exists()
+    paths = {c["path"] for c in info["changes"]}
+    assert "5_notes/設計メモ.md" in paths
+    assert not any(p.startswith(("99_secrets", "0_inbox")) for p in paths)
+
+
+def test_commit_selected_and_regenerate_indexes(client, wiki):
+    init(client)
+    r = client.post("/api/git/commit", json={"paths": ["3_tasks/性能測定.md"], "message": "最初"}, headers=W)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert "3_tasks/_index.md" in body["indexes"] and "3_tasks/_index.md" in body["files"]
+    idx = (wiki / "3_tasks/_index.md").read_text(encoding="utf-8")
+    assert "[性能測定](性能測定.md)" in idx and "_index" not in idx.split("\n", 3)[-1].split("全")[0]
+    left = {c["path"] for c in client.get("/api/git").json()["changes"]}
+    assert "3_tasks/性能測定.md" not in left and "5_notes/設計メモ.md" in left
+    log = client.get("/api/git/log", params={"path": "3_tasks/性能測定.md"}).json()["commits"]
+    assert log[0]["message"] == "最初"
+    # 変更して、コミット済みと今を比べる
+    (wiki / "3_tasks/性能測定.md").write_text("# 性能測定\n\n- 状態: done\n", encoding="utf-8")
+    src = client.get("/api/git/source", params={"kind": "head", "path": "3_tasks/性能測定.md"}).json()
+    assert "doing" in src["before"] and "done" in src["after"]
+    # 2回目は索引が変わる（完了に移る）
+    r = client.post("/api/git/commit", json={"paths": ["3_tasks/性能測定.md"], "message": ""}, headers=W)
+    assert r.status_code == 200 and "3_tasks/_index.md" in r.json()["indexes"]
+    assert r.json()["files"][-1] == "3_tasks/性能測定.md" or "3_tasks/性能測定.md" in r.json()["files"]
+    sha = client.get("/api/git/log").json()["commits"][0]["sha"]
+    src = client.get("/api/git/source", params={"kind": "commit", "sha": sha, "path": "3_tasks/性能測定.md"}).json()
+    assert "doing" in src["before"] and "done" in src["after"]
+    assert client.post("/api/git/commit", json={"paths": ["3_tasks/性能測定.md"]}, headers=W).status_code == 409
+
+
+def test_save_history(client):
+    init(client)
+    f = client.get("/api/file", params={"path": "5_notes/設計メモ.md"}).json()
+    client.put("/api/file", json={"path": f["path"], "text": "保存した本文\n", "baseHash": f["hash"]}, headers=W)
+    saves = client.get("/api/git/saves").json()["saves"]
+    assert saves[0]["path"] == "5_notes/設計メモ.md"
+    src = client.get("/api/git/source", params={"kind": "save", "id": saves[0]["id"]}).json()
+    assert src["before"] == f["text"] and src["after"] == "保存した本文\n"
+
+
+def test_claude_turn_records_changed_files(client, wiki):
+    init(client)
+    hook = lambda ev: client.post("/api/claude/hook", json={"hook_event_name": ev, "session_id": "s1", "prompt": "メモを直して"}, headers=W)
+    hook("UserPromptSubmit")
+    (wiki / "5_notes/設計メモ.md").write_text("Claude が書いた\n", encoding="utf-8")
+    hook("Stop")
+    turns = client.get("/api/git/claude").json()["turns"]
+    assert turns[0]["prompt"] == "メモを直して"
+    assert turns[0]["files"] == [{"path": "5_notes/設計メモ.md", "kind": "modified"}]
+    src = client.get("/api/git/source", params={"kind": "claude", "id": turns[0]["id"], "path": "5_notes/設計メモ.md"}).json()
+    assert src["after"] == "Claude が書いた\n" and src["before"] != src["after"]
+    # 何も変えなかった応答は記録しない
+    hook("UserPromptSubmit")
+    hook("Stop")
+    assert len(client.get("/api/git/claude").json()["turns"]) == 1
+
+
+def test_claude_terminal_gets_hook_settings(client):
+    claude = client.app.state.terms.get("claude").profile
+    assert claude.command[1] == "--settings" and claude.command[2].endswith("claude-settings.json")

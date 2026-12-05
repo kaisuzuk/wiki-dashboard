@@ -3,9 +3,10 @@ import { api, ConflictError, type FileData } from "../api";
 import { events } from "../events";
 import { rebaseBlock, replaceLines, resolveLink, splitBlocks } from "../markdown/blocks";
 import { BlockEditor } from "./BlockEditor";
+import { drafts, type Draft } from "../drafts";
 
 type Props = { path: string; onOpen: (path: string) => void };
-type Editing = { start: number; end: number; original: string };
+type Editing = { start: number; end: number; original: string; initial?: string };
 type ConflictState = { mine: string; editing: Editing; base: FileData; latest: FileData };
 
 const isMarkdown = (p: string) => p.toLowerCase().endsWith(".md");
@@ -24,6 +25,8 @@ export function NoteView({ path, onOpen }: Props) {
   const [staleWhileEditing, setStale] = useState(false);
   const [conflict, setConflict] = useState<ConflictState | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [orphan, setOrphan] = useState<Draft | null>(null);
+  const restored = useRef(false);
   const body = useRef<HTMLDivElement>(null);
 
   const reload = (highlight: boolean) =>
@@ -44,6 +47,8 @@ export function NoteView({ path, onOpen }: Props) {
     setEditing(null);
     setConflict(null);
     setError(null);
+    setOrphan(null);
+    restored.current = false;
     if (!isImage(path)) reload(false);
   }, [path]);
 
@@ -72,6 +77,26 @@ export function NoteView({ path, onOpen }: Props) {
     [file, path],
   );
 
+  // 前に開いていたときの未保存の編集があれば、そのブロックの編集に戻る
+  useEffect(() => {
+    if (!file || restored.current || !isMarkdown(path)) return;
+    restored.current = true;
+    const d = drafts.get(path);
+    if (!d || editing) return;
+    if (blocks.length === 0 && d.start === 0) {
+      setEditing({ start: 0, end: file.text.split("\n").length, original: d.original, initial: d.text });
+      return;
+    }
+    const same = blocks.filter((b) => b.source === d.original);
+    const b = same.find((x) => x.start === d.start) ?? (same.length === 1 ? same[0] : undefined);
+    if (b) setEditing({ start: b.start, end: b.end, original: d.original, initial: d.text });
+    else setOrphan(d);
+  }, [file, blocks]);
+
+  const onDraft = (text: string) => {
+    if (editing) drafts.set({ path, start: editing.start, end: editing.end, original: editing.original, text });
+  };
+
   // 外部リンクは別のタブで開く
   useLayoutEffect(() => {
     body.current?.querySelectorAll<HTMLAnchorElement>("a[href]").forEach((a) => {
@@ -97,6 +122,7 @@ export function NoteView({ path, onOpen }: Props) {
   };
 
   const finish = (f: FileData) => {
+    drafts.remove(path);
     setFile(f);
     setEditing(null);
     setStale(false);
@@ -106,6 +132,7 @@ export function NoteView({ path, onOpen }: Props) {
   const save = async (mine: string) => {
     if (!file || !editing) return;
     if (mine === editing.original) {
+      drafts.remove(path);
       setEditing(null);
       if (staleWhileEditing) reload(true);
       setStale(false);
@@ -140,6 +167,7 @@ export function NoteView({ path, onOpen }: Props) {
   };
 
   const cancel = () => {
+    drafts.remove(path);
     setEditing(null);
     if (staleWhileEditing) reload(true);
     setStale(false);
@@ -160,6 +188,18 @@ export function NoteView({ path, onOpen }: Props) {
       </div>
       {error && <div class="note-error">{error}</div>}
       {notice && <div class="note-notice">{notice}</div>}
+      {orphan && (
+        <div class="conflict">
+          <div class="conflict-title">未保存の編集がありますが、編集していたブロックが見つかりません</div>
+          <p class="conflict-desc">ほかでファイルが書き換えられたようです。必要ならコピーして書き直してください。</p>
+          <pre>{orphan.text}</pre>
+          <div class="conflict-bar">
+            <button class="btn" onClick={() => navigator.clipboard?.writeText(orphan.text)}>コピー</button>
+            <span class="fill" />
+            <button class="btn warn" onClick={() => (drafts.remove(path), setOrphan(null))}>この編集を捨てる</button>
+          </div>
+        </div>
+      )}
       {conflict && (
         <ConflictPanel
           state={conflict}
@@ -170,6 +210,7 @@ export function NoteView({ path, onOpen }: Props) {
             else setNotice("さらに変更されたため上書きできませんでした");
           }}
           onDiscard={() => {
+            drafts.remove(path);
             setConflict(null);
             setEditing(null);
             setStale(false);
@@ -192,7 +233,7 @@ export function NoteView({ path, onOpen }: Props) {
           )}
           {blocks.map((b) =>
             editing && editing.start === b.start ? (
-              <BlockEditor key={`e${b.start}`} initial={b.source} busy={busy} onSave={save} onCancel={cancel} />
+              <BlockEditor key={`e${b.start}`} initial={editing.initial ?? b.source} busy={busy} onSave={save} onCancel={cancel} onChange={onDraft} />
             ) : (
               <div
                 key={`${b.start}:${b.source.length}`}
@@ -202,7 +243,7 @@ export function NoteView({ path, onOpen }: Props) {
               />
             ),
           )}
-          {editing && blocks.length === 0 && <BlockEditor initial={file.text} busy={busy} onSave={save} onCancel={cancel} />}
+          {editing && blocks.length === 0 && <BlockEditor initial={editing.initial ?? file.text} busy={busy} onSave={save} onCancel={cancel} onChange={onDraft} />}
         </div>
       )}
     </div>

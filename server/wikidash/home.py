@@ -27,7 +27,7 @@ def _walk(store: WikiStore, rel: str) -> list[tuple[str, Path]]:
     for dirpath, dirnames, filenames in os.walk(base):
         dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in store.excludes]
         for name in filenames:
-            if name.startswith(".") or not name.lower().endswith(".md"):
+            if name.startswith((".", "_")) or not name.lower().endswith(".md"):
                 continue
             full = Path(dirpath) / name
             out.append((nfc(full.relative_to(store.root).as_posix()), full))
