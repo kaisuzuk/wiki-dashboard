@@ -12,7 +12,7 @@ type Props = { activePath: string | null; onDiff: (spec: DiffSpec) => void; view
 const VIEWS: { key: View; label: string }[] = [
   { key: "review", label: "確認" },
   { key: "changes", label: "変更" },
-  { key: "claude", label: "Claude" },
+  { key: "claude", label: "AI" },
   { key: "saves", label: "保存" },
   { key: "history", label: "履歴" },
 ];
@@ -245,16 +245,17 @@ export function GitPanel({ activePath, onDiff, view, onView: setView }: Props) {
     if (view === "claude")
       return (
         <div class="g-list">
-          {turns && turns.active > 0 && <div class="g-live">Claude が応答中…（終わると編集したファイルがここに出ます）</div>}
+          {turns && turns.active > 0 && <div class="g-live">AI が応答中…（終わると編集したファイルがここに出ます）</div>}
           {turns && turns.turns.length === 0 && (
             <div class="g-none">
-              まだありません。ダッシュボードのターミナルで動かす Claude Code が、応答ごとに編集したファイルをここに残します。
+              まだありません。ダッシュボードのターミナルで動かす Claude Code と Copilot CLI が、応答ごとに編集したファイルをここに残します。
             </div>
           )}
           {turns?.turns.map((t) => (
             <div class="g-turn" key={t.id}>
               <div class="g-turn-head" title={t.prompt}>
                 <span class="g-time">{when(t.at)}</span>
+                <span class="sess-agent g-agent">{t.agent === "copilot" ? "Copilot" : "Claude"}</span>
                 <span class="g-prompt">{t.prompt || "（指示なし）"}</span>
               </div>
               {t.files.map((f) => (

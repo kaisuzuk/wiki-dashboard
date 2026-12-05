@@ -189,6 +189,19 @@ class TermManager:
     def get(self, sid: str) -> Session | None:
         return self.sessions.get(sid)
 
+    def add(self, profile: TermProfile, env: dict[str, str] | None = None) -> Session:
+        """子セッションのターミナルを足す（起動はタブを開いたとき）。"""
+        s = self.sessions.get(profile.id)
+        if s is None:
+            s = self.sessions[profile.id] = Session(profile, env)
+        return s
+
+    async def remove(self, sid: str) -> None:
+        s = self.sessions.pop(sid, None)
+        if s is not None:
+            with contextlib.suppress(Exception):
+                await s.stop()
+
     async def close(self) -> None:
         for s in self.sessions.values():
             with contextlib.suppress(Exception):

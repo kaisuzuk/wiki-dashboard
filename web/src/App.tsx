@@ -12,31 +12,49 @@ import { NoteView } from "./components/NoteView";
 import { RightSidebar } from "./components/RightSidebar";
 import { StatusBar } from "./components/StatusBar";
 import { TerminalPanel } from "./components/TerminalPanel";
+import { ChildHome, NewSession, RepoExplorer, RepoView } from "./components/Sessions";
+import { refreshSessions, setSessions, useSessions } from "./sessions";
+import { sessionApi, type Child } from "./api";
 
 const HOME = "home";
+const WIKI = "wiki"; // 親セッション（Wiki）
+const NEW = "new"; // 新しい作業を作る画面
 const STORE_KEY = "wikidash.layout";
 
-type Layout = {
+/** セッションごとの画面の状態（開いているタブ、左サイドバー、ターミナルのタブ） */
+type View = {
   tabs: string[];
   active: string;
-  right: boolean;
-  term?: boolean;
-  termTab?: string | null;
-  termH?: number;
   /** 左サイドバーの中身：エクスプローラーか、変更と履歴 */
   left?: "files" | "git";
   /** 変更と履歴のどれを見ているか */
   gitView?: GitView;
+  termTab?: string | null;
 };
+
+type Layout = {
+  right: boolean;
+  term?: boolean;
+  termH?: number;
+  /** 今のセッション：wiki・new・子セッションの id */
+  current?: string;
+  views: Record<string, View>;
+};
+
+const emptyView = (id: string): View => ({ tabs: [], active: id === WIKI ? HOME : "" });
 
 function loadLayout(): Layout {
   try {
     const v = JSON.parse(localStorage.getItem(STORE_KEY) ?? "");
-    if (Array.isArray(v.tabs)) return v;
+    if (v && v.views) return v;
+    if (Array.isArray(v?.tabs)) {
+      const { tabs, active, left, gitView, termTab, right, term, termH } = v;
+      return { right, term, termH, current: WIKI, views: { [WIKI]: { tabs, active, left, gitView, termTab } } };
+    }
   } catch {
     /* 初回 */
   }
-  return { tabs: [], active: HOME, right: true };
+  return { right: true, current: WIKI, views: { [WIKI]: emptyView(WIKI) } };
 }
 
 export function App() {
@@ -47,6 +65,7 @@ export function App() {
   const [termMounted, setTermMounted] = useState(false); // 一度開いたら、閉じてもつないだままにする
   const [unsaved, setUnsaved] = useState(drafts.all().length);
   const [prefill, setPrefill] = useState<{ title: string; related: string; at: number } | null>(null);
+  const sessions = useSessions();
 
   useEffect(() => {
     try {
@@ -80,47 +99,74 @@ export function App() {
     };
   }, [refreshMirror]);
 
+  // --- セッション ---
+  const children = sessions?.children ?? [];
+  const requested = layout.current ?? WIKI;
+  const child: Child | null = children.find((c) => c.id === requested) ?? null;
+  // 子セッションがなくなっていたら Wiki に戻す（一覧を読み込む前は待つ）
+  const cur = requested === WIKI || requested === NEW || child || !sessions ? requested : WIKI;
+  const view: View = layout.views[cur] ?? emptyView(cur);
+  const isWiki = cur === WIKI;
+
+  const updateView = (id: string, fn: (v: View) => View) =>
+    setLayout((l) => ({ ...l, views: { ...l.views, [id]: fn(l.views[id] ?? emptyView(id)) } }));
+  const setCurrentView = (fn: (v: View) => View) => updateView(cur, fn);
+
+  /** セッションを切り替える。子セッションに入るとき、作業記録の入力欄にその作業を入れる（記録中の作業はそのまま） */
+  const switchTo = (id: string) => {
+    setLayout((l) => ({ ...l, current: id }));
+    const c = children.find((x) => x.id === id);
+    if (c) setPrefill({ title: c.title, related: c.related ?? "", at: Date.now() });
+  };
+
+  /** Wiki のノートを開く（子セッションから開いたときは Wiki に切り替える） */
   const openFile = (path: string) =>
-    setLayout((l) => ({ ...l, tabs: l.tabs.includes(path) ? l.tabs : [...l.tabs, path], active: path }));
+    setLayout((l) => {
+      const v = l.views[WIKI] ?? emptyView(WIKI);
+      return { ...l, current: WIKI, views: { ...l.views, [WIKI]: { ...v, tabs: v.tabs.includes(path) ? v.tabs : [...v.tabs, path], active: path } } };
+    });
 
   const openDiff = (spec: DiffSpec) => {
     const id = diffTab(spec);
     // 同じファイルの同じ種類の比較タブは1つにする（新しい方に置き換える）
     setLayout((l) => {
-      const same = l.tabs.find((t) => {
+      const v = l.views[WIKI] ?? emptyView(WIKI);
+      const same = v.tabs.find((t) => {
         const s = parseDiffTab(t);
         return s && s.kind === spec.kind && s.path === spec.path;
       });
-      const tabs = same ? l.tabs.map((t) => (t === same ? id : t)) : [...l.tabs, id];
-      return { ...l, tabs, active: id };
+      const tabs = same ? v.tabs.map((t) => (t === same ? id : t)) : [...v.tabs, id];
+      return { ...l, current: WIKI, views: { ...l.views, [WIKI]: { ...v, tabs, active: id } } };
     });
   };
 
-  const activeSpec = parseDiffTab(layout.active);
-  const activeFile = layout.active === HOME ? null : activeSpec ? activeSpec.path : layout.active;
-  const left = layout.left ?? "files";
-  const setLeft = (v: "files" | "git") => setLayout((l) => ({ ...l, left: v }));
-  const setGitView = (v: GitView) => setLayout((l) => ({ ...l, gitView: v }));
+  const openRepoFile = (path: string) => setCurrentView((v) => ({ ...v, tabs: v.tabs.includes(path) ? v.tabs : [...v.tabs, path], active: path }));
+
+  const activeSpec = isWiki ? parseDiffTab(view.active) : null;
+  const activeFile = !isWiki || view.active === HOME ? null : activeSpec ? activeSpec.path : view.active;
+  const left = isWiki ? (view.left ?? "files") : "files";
+  const setLeft = (v: "files" | "git") => updateView(WIKI, (x) => ({ ...x, left: v }));
+  const setGitView = (v: GitView) => updateView(WIKI, (x) => ({ ...x, gitView: v }));
   /** ホームの「AI の確認待ち」：変更と履歴の「確認」を開き、1件目の比較を出す */
   const showReview = () => {
-    setLayout((l) => ({ ...l, left: "git", gitView: "review" }));
+    updateView(WIKI, (x) => ({ ...x, left: "git", gitView: "review" }));
     const first = git?.review?.[0];
     if (first) openDiff({ kind: "review", path: first.path });
   };
   /** 確認が済んだら、その比較タブを閉じて次の確認待ちを開く */
   const reviewed = (path: string) => {
-    const id = diffTab({ kind: "review", path });
-    closeTab(id);
+    closeTab(diffTab({ kind: "review", path }));
     const next = git?.review?.find((r) => r.path !== path);
     if (next) openDiff({ kind: "review", path: next.path });
   };
 
+  const homeTab = isWiki ? HOME : "";
   const closeTab = (path: string) =>
-    setLayout((l) => {
-      const i = l.tabs.indexOf(path);
-      const tabs = l.tabs.filter((t) => t !== path);
-      const active = l.active === path ? (tabs[Math.min(i, tabs.length - 1)] ?? HOME) : l.active;
-      return { ...l, tabs, active };
+    setCurrentView((v) => {
+      const i = v.tabs.indexOf(path);
+      const tabs = v.tabs.filter((t) => t !== path);
+      const active = v.active === path ? (tabs[Math.min(i, tabs.length - 1)] ?? homeTab) : v.active;
+      return { ...v, tabs, active };
     });
 
   /** ホームのタスクの ▶：右サイドバーを開き、作業名と関連を入れる */
@@ -131,6 +177,7 @@ export function App() {
 
   const toggleRight = () => setLayout((l) => ({ ...l, right: !l.right }));
   const toggleTerm = () => setLayout((l) => ({ ...l, term: !l.term }));
+  const openTerm = () => setLayout((l) => ({ ...l, term: true }));
   useEffect(() => {
     if (layout.term) setTermMounted(true);
   }, [layout.term]);
@@ -146,27 +193,66 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  const created = (c: Child) => {
+    refreshSessions();
+    setLayout((l) => ({ ...l, current: c.id, term: true, views: { ...l.views, [c.id]: emptyView(c.id) } }));
+    setPrefill({ title: c.title, related: c.related ?? "", at: Date.now() });
+  };
+  const endChild = (c: Child) =>
+    sessionApi.remove(c.id).then((info) => {
+      setSessions(info);
+      setLayout((l) => {
+        const views = { ...l.views };
+        delete views[c.id];
+        return { ...l, current: WIKI, views };
+      });
+    });
+
+  const tabLabel = (t: string) => {
+    if (!isWiki) return baseName(t);
+    const spec = parseDiffTab(t);
+    return spec ? <span class="tab-diff">{diffLabel(spec)}</span> : baseName(t);
+  };
+  const agentShort = (id: string) => (id === "copilot" ? "Copilot" : id === "claude" ? "Claude" : (sessions?.agents.find((a) => a.id === id)?.name ?? id));
+
+  const main = () => {
+    if (cur === NEW) return <NewSession info={sessions} onCreated={created} related={activeFile && !activeFile.startsWith("1_daily/") ? activeFile : null} />;
+    if (child) {
+      return view.active ? (
+        <RepoView repo={child.repo} path={view.active} key={view.active} />
+      ) : (
+        <ChildHome
+          child={child}
+          info={sessions}
+          onWiki={openFile}
+          onTerminal={openTerm}
+          onRecord={() => (setLayout((l) => ({ ...l, right: true })), setPrefill({ title: child.title, related: child.related ?? "", at: Date.now() }))}
+          onEnd={() => endChild(child)}
+        />
+      );
+    }
+    if (view.active === HOME) return <Home onOpen={openFile} onStart={startTask} review={reviewCount} onReview={showReview} />;
+    if (activeSpec) return <DiffView spec={activeSpec} key={view.active} onOpen={openFile} onReviewed={reviewed} />;
+    return <NoteView path={view.active} key={view.active} onOpen={openFile} />;
+  };
+
   return (
     <div class="shell">
       <header class="topbar">
         <span class="app-name">Wiki ダッシュボード</span>
-        <nav class="tabs">
-          <button class={`tab${layout.active === HOME ? " on" : ""}`} onClick={() => setLayout((l) => ({ ...l, active: HOME }))}>
-            ホーム
+        <nav class="sess-tabs">
+          <button class={`sess-tab${isWiki ? " on" : ""}`} onClick={() => switchTo(WIKI)} title="Wiki（ホーム・ノート・親の AI）">
+            Wiki
           </button>
-          {layout.tabs.map((t) => (
-            <span class={`tab${layout.active === t ? " on" : ""}`} key={t} title={t}>
-              <button class="tab-label" onClick={() => setLayout((l) => ({ ...l, active: t }))}>
-                {(() => {
-                  const spec = parseDiffTab(t);
-                  return spec ? <span class="tab-diff">{diffLabel(spec)}</span> : baseName(t);
-                })()}
-              </button>
-              <button class="tab-close" title="閉じる" onClick={() => closeTab(t)}>
-                ×
-              </button>
-            </span>
+          {children.map((c) => (
+            <button key={c.id} class={`sess-tab${child?.id === c.id ? " on" : ""}`} onClick={() => switchTo(c.id)} title={`${c.title}（${agentShort(c.agent)}）`}>
+              <span class="sess-tab-title">{c.title}</span>
+              <span class="sess-agent">{agentShort(c.agent)}</span>
+            </button>
           ))}
+          <button class={`sess-tab add${cur === NEW ? " on" : ""}`} onClick={() => switchTo(NEW)} title="新しい作業（リポジトリで AI と作業する）">
+            ＋ 新しい作業
+          </button>
         </nav>
         <span class="fill" />
         <button class={`toggle${layout.term ? " on" : ""}`} onClick={toggleTerm} title="Ctrl+`">
@@ -181,36 +267,50 @@ export function App() {
           <button class={`act-btn${left === "files" ? " on" : ""}`} title="エクスプローラー" onClick={() => setLeft("files")}>
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2h8.4A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" fill="none" stroke="currentColor" stroke-width="1.8" /></svg>
           </button>
-          <button class={`act-btn${left === "git" ? " on" : ""}`} title="変更と履歴（コミット・比較）" onClick={() => setLeft("git")}>
-            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="6" cy="5.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><circle cx="6" cy="18.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><circle cx="18" cy="9" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M6 7.7v8.6M18 11.2c0 4-6 3-11 5.6" fill="none" stroke="currentColor" stroke-width="1.8" /></svg>
-            {changeCount > 0 && (
-              <span class={`act-badge${unsaved || reviewCount ? " warn" : ""}`} title={`AI の確認待ち ${reviewCount}件・コミットしていない変更 ${git?.changes.length ?? 0}件・未保存 ${unsaved}件`}>
-                {changeCount}
-              </span>
-            )}
-          </button>
+          {isWiki && (
+            <button class={`act-btn${left === "git" ? " on" : ""}`} title="変更と履歴（コミット・比較）" onClick={() => setLeft("git")}>
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="6" cy="5.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><circle cx="6" cy="18.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><circle cx="18" cy="9" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M6 7.7v8.6M18 11.2c0 4-6 3-11 5.6" fill="none" stroke="currentColor" stroke-width="1.8" /></svg>
+              {changeCount > 0 && (
+                <span class={`act-badge${unsaved || reviewCount ? " warn" : ""}`} title={`AI の確認待ち ${reviewCount}件・コミットしていない変更 ${git?.changes.length ?? 0}件・未保存 ${unsaved}件`}>
+                  {changeCount}
+                </span>
+              )}
+            </button>
+          )}
         </nav>
-        {left === "files" ? (
-          <Explorer activePath={activeFile} activeTab={layout.active} onOpen={openFile} onDiff={openDiff} />
+        {child ? (
+          <RepoExplorer child={child} info={sessions} activePath={view.active || null} onOpen={openRepoFile} />
+        ) : left === "files" || !isWiki ? (
+          <Explorer activePath={activeFile} activeTab={view.active} onOpen={openFile} onDiff={openDiff} />
         ) : (
-          <GitPanel activePath={activeFile} onDiff={openDiff} view={layout.gitView ?? "changes"} onView={setGitView} />
+          <GitPanel activePath={activeFile} onDiff={openDiff} view={view.gitView ?? "changes"} onView={setGitView} />
         )}
         <div class="center">
-          <main class="main">
-            {layout.active === HOME ? (
-              <Home onOpen={openFile} onStart={startTask} review={reviewCount} onReview={showReview} />
-            ) : activeSpec ? (
-              <DiffView spec={activeSpec} key={layout.active} onOpen={openFile} onReviewed={reviewed} />
-            ) : (
-              <NoteView path={layout.active} key={layout.active} onOpen={openFile} />
-            )}
-          </main>
+          {cur !== NEW && (
+            <nav class="tabs editor-tabs">
+              <button class={`tab${view.active === homeTab ? " on" : ""}`} onClick={() => setCurrentView((v) => ({ ...v, active: homeTab }))}>
+                {isWiki ? "ホーム" : "概要"}
+              </button>
+              {view.tabs.map((t) => (
+                <span class={`tab${view.active === t ? " on" : ""}`} key={t} title={t}>
+                  <button class="tab-label" onClick={() => setCurrentView((v) => ({ ...v, active: t }))}>
+                    {tabLabel(t)}
+                  </button>
+                  <button class="tab-close" title="閉じる" onClick={() => closeTab(t)}>
+                    ×
+                  </button>
+                </span>
+              ))}
+            </nav>
+          )}
+          <main class="main">{main()}</main>
           {(layout.term || termMounted) && (
             <TerminalPanel
               open={!!layout.term}
               height={layout.termH ?? 320}
-              active={layout.termTab ?? null}
-              onActive={(id) => setLayout((l) => ({ ...l, termTab: id }))}
+              only={child ? [child.term] : undefined}
+              active={child ? child.term : (view.termTab ?? null)}
+              onActive={(id) => !child && updateView(WIKI, (v) => ({ ...v, termTab: id }))}
               onHeight={(h) => setLayout((l) => ({ ...l, termH: h }))}
               onClose={toggleTerm}
             />
@@ -223,7 +323,7 @@ export function App() {
         wiki={wiki}
         mirror={mirror}
         unsaved={unsaved}
-        onUnsaved={() => setLeft("git")}
+        onUnsaved={() => (switchTo(WIKI), setLeft("git"))}
         onRunMirror={() => api.runMirror().then(refreshMirror)}
         onOpen={openFile}
         onShowTime={() => setLayout((l) => ({ ...l, right: true }))}

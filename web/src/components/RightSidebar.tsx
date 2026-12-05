@@ -44,14 +44,14 @@ function loadPaused(): Paused[] {
 /** 関連に選べるノート（Daily 以外の Markdown） */
 const relatable = (p: string | null): p is string => !!p && p.toLowerCase().endsWith(".md") && !p.startsWith("1_daily/");
 
-const label = (p: string) => {
+export const label = (p: string) => {
   const parts = p.split("/");
   const f = parts[parts.length - 1];
   return f.toLowerCase() === "readme.md" && parts.length > 1 ? parts[parts.length - 2] : f.replace(/\.md$/i, "");
 };
 
 /** 関連の選択肢：タスクと案件 */
-async function loadOptions(): Promise<Option[]> {
+export async function loadOptions(): Promise<Option[]> {
   const [tasks, projects] = await Promise.all([api.tree("3_tasks").catch(() => null), api.tree("2_projects").catch(() => null)]);
   const out: Option[] = [];
   for (const e of tasks?.entries ?? []) if (e.kind === "file" && relatable(e.path)) out.push({ path: e.path, label: `タスク：${label(e.path)}` });

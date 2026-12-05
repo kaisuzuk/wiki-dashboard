@@ -8,6 +8,7 @@ import dataclasses
 import datetime as dt
 import hashlib
 import logging
+import os
 import shlex
 import sys
 import time
@@ -32,6 +33,7 @@ from .events import Broker
 from .home import collect as collect_home
 from .indexes import regenerate as regenerate_indexes
 from .review import Review
+from .sessions import SessionStore
 from .wiki.git import GitError, WikiGit
 from .term import TermManager
 from .credits import Credits
@@ -141,6 +143,32 @@ def claude_settings(state_dir: Path, port: int) -> Path:
     return path
 
 
+REPO_EXCLUDES = (".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".next", ".cache")
+REPO_FILE_MAX = 1_000_000  # リポジトリのファイルを画面に出す上限（バイト）
+
+
+def copilot_hooks(port: int) -> Path | None:
+    """Copilot CLI のユーザー設定に、応答の始まりと終わりをダッシュボードに知らせるフックを置く。
+
+    Claude Code と同じ形（UserPromptSubmit・Stop、snake_case の JSON）で受け取る。
+    ダッシュボードが止まっていれば何もしない。Wiki の外で動く Copilot の応答は、サーバーが無視する。
+    """
+    home = Path(os.environ.get("COPILOT_HOME", "~/.copilot")).expanduser()
+    hook = Path(__file__).with_name("claude_hook.py")
+    command = f"{shlex.quote(sys.executable)} {shlex.quote(str(hook))} {port} copilot"
+    entry = [{"type": "command", "bash": command, "timeoutSec": 30}]
+    path = home / "hooks" / "wikidash.json"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = orjson.dumps({"version": 1, "hooks": {"UserPromptSubmit": entry, "Stop": entry}}, option=orjson.OPT_INDENT_2)
+        if not path.is_file() or path.read_bytes() != data:
+            path.write_bytes(data)
+        return path
+    except OSError as e:
+        log.warning("Copilot CLI のフックを置けない: %s", e)
+        return None
+
+
 def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None) -> Starlette:
     store = WikiStore(config.wiki_root, config.excludes)
     broker = Broker()
@@ -204,6 +232,32 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
             for p in profiles
         )
     terms = TermManager(profiles)
+    if config.copilot_hooks:
+        copilot_hooks(config.port)
+
+    # 子セッション：AI は Wiki のターミナルと同じ定義（フックつき）を、作業フォルダーをリポジトリにして使う
+    sessions = SessionStore(state_dir / "sessions.json", config.repos, profiles)
+    for child in sessions.children:
+        if (p := sessions.profile(child)) is not None:
+            terms.add(p)
+    repo_stores: dict[str, WikiStore] = {}
+
+    def repo_store(rid: str) -> WikiStore | None:
+        repo = sessions.repos.get(rid)
+        if repo is None or not repo.path.is_dir():
+            return None
+        if rid not in repo_stores:
+            repo_stores[rid] = WikiStore(repo.path, REPO_EXCLUDES)
+        return repo_stores[rid]
+
+    def in_wiki(cwd: str | None) -> bool:
+        if not cwd:
+            return True
+        try:
+            Path(cwd).resolve().relative_to(config.wiki_root)
+            return True
+        except (ValueError, OSError):
+            return False
 
     outlook = Outlook(outlook_fetch or (demo_fetch if config.outlook_demo else graph_fetch), on_outlook_events, broker.publish)
 
@@ -498,6 +552,72 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
             return err(404, "not_found")
         return JSON({"path": path, **res})
 
+    # --- 子セッション ---
+    async def session_list(_: Request) -> Response:
+        return JSON(sessions.describe())
+
+    async def session_create(request: Request) -> Response:
+        try:
+            body = orjson.loads(await request.body() or b"{}")
+        except orjson.JSONDecodeError:
+            return err(400, "bad_body")
+        related = body.get("related")
+        if related is not None and (not isinstance(related, str) or not store.is_visible(related)):
+            related = None
+        try:
+            child = sessions.create(str(body.get("repo") or ""), str(body.get("agent") or ""), str(body.get("title") or ""), related)
+        except ValueError as e:
+            return err(400, str(e))
+        p = sessions.profile(child)
+        if p is not None:
+            terms.add(p)
+        broker.publish({"type": "sessions"})
+        return JSON(sessions.describe() | {"created": child.id})
+
+    async def session_delete(request: Request) -> Response:
+        child = sessions.remove(request.path_params["id"])
+        if child is None:
+            return err(404, "not_found")
+        await terms.remove(child.term_id)
+        broker.publish({"type": "sessions"})
+        return JSON(sessions.describe())
+
+    async def repo_tree(request: Request) -> Response:
+        rs = repo_store(request.query_params.get("repo", ""))
+        if rs is None:
+            return err(404, "no_repo")
+        try:
+            entries = await asyncio.to_thread(rs.list_dir, request.query_params.get("dir", ""))
+        except PathError:
+            return err(400, "bad_path")
+        except NotFound:
+            return err(404, "not_found")
+        return JSON({"entries": [e.__dict__ for e in entries]})
+
+    async def repo_file(request: Request) -> Response:
+        """リポジトリのファイルを読むだけ（書き換えは子セッションの AI か、ほかのエディターで行う）。"""
+        rs = repo_store(request.query_params.get("repo", ""))
+        if rs is None:
+            return err(404, "no_repo")
+        rel = request.query_params.get("path", "")
+
+        def read() -> dict:
+            target = rs.resolve(rel)
+            if not target.is_file():
+                raise NotFound(rel)
+            size = target.stat().st_size
+            data = target.read_bytes()[:REPO_FILE_MAX]
+            binary = b"\0" in data[:8000]
+            return {"path": rel, "text": "" if binary else data.decode("utf-8", "replace"), "binary": binary,
+                    "size": size, "truncated": size > REPO_FILE_MAX}
+
+        try:
+            return JSON(await asyncio.to_thread(read))
+        except PathError:
+            return err(400, "bad_path")
+        except NotFound:
+            return err(404, "not_found")
+
     # --- AI の変更の確認と切り戻し ---
     async def review_approve(request: Request) -> Response:
         body = orjson.loads(await request.body() or b"{}")
@@ -557,6 +677,8 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         if not git.exists:
             return JSON({"ok": False})
         event, sid = body.get("hook_event_name"), str(body.get("session_id") or "")
+        if not in_wiki(body.get("cwd")):  # リポジトリで動く子セッションは Wiki を書かないので、記録しない
+            return JSON({"ok": True, "skipped": "outside_wiki"})
 
         def finish(turn: dict) -> str:
             """応答の終わり。始まりから変わったファイルがあれば記録する。終わりの tree を返す。"""
@@ -564,7 +686,7 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
             changes = git.tree_changes(turn["before"], after)
             if changes:
                 rec = {
-                    "id": uuid.uuid4().hex[:12], "at": turn["at"], "end": time.time(), "session": sid[:8],
+                    "id": uuid.uuid4().hex[:12], "at": turn["at"], "end": time.time(), "session": sid[:8], "agent": turn.get("agent", "claude"),
                     "prompt": turn["prompt"], "before": turn["before"], "after": after,
                     "files": [c.as_dict() for c in changes]}
                 git.append("claude.jsonl", rec)
@@ -575,7 +697,8 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
             if event == "UserPromptSubmit":
                 prev = claude_turns.pop(sid, None)  # 中断して Stop が来なかった応答は、ここで閉じる
                 tree = await asyncio.to_thread(finish, prev) if prev else await asyncio.to_thread(git.snapshot)
-                claude_turns[sid] = {"at": time.time(), "before": tree, "prompt": str(body.get("prompt") or "")[:300]}
+                claude_turns[sid] = {"at": time.time(), "before": tree, "prompt": str(body.get("prompt") or "")[:300],
+                                     "agent": "copilot" if body.get("agent") == "copilot" else "claude"}
                 broker.publish({"type": "git", "what": "claude-start"})
             elif event == "Stop":
                 turn = claude_turns.pop(sid, None)
@@ -641,6 +764,11 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         Route("/api/git/source", git_source, methods=["GET"]),
         Route("/api/claude/hook", claude_hook, methods=["POST"]),
         Route("/api/review/approve", review_approve, methods=["POST"]),
+        Route("/api/sessions", session_list, methods=["GET"]),
+        Route("/api/sessions", session_create, methods=["POST"]),
+        Route("/api/sessions/{id}", session_delete, methods=["DELETE"]),
+        Route("/api/repo/tree", repo_tree, methods=["GET"]),
+        Route("/api/repo/file", repo_file, methods=["GET"]),
         Route("/api/review/revert", review_revert, methods=["POST"]),
         WebSocketRoute("/api/terminals/{id}", term_ws),
         Route("/", index),
@@ -664,4 +792,5 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
     app.state.credits = credits
     app.state.terms = terms
     app.state.git = git
+    app.state.sessions = sessions
     return app

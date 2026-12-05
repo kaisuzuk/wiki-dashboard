@@ -17,23 +17,27 @@ type Props = {
   open: boolean;
   height: number;
   active: string | null;
+  /** 子セッションでは、そのセッションのターミナルだけを出す。なければ Wiki のターミナル（子セッション以外） */
+  only?: string[];
   onActive: (id: string) => void;
   onHeight: (h: number) => void;
   onClose: () => void;
 };
 
 /** 下部パネル：設定ファイルで決めたコマンド（Claude Code・Copilot CLI など）のターミナルをタブで切り替える */
-export function TerminalPanel({ open, height, active, onActive, onHeight, onClose }: Props) {
+export function TerminalPanel({ open, height, active, only, onActive, onHeight, onClose }: Props) {
   const [items, setItems] = useState<TermState[]>([]);
   const [opened, setOpened] = useState<string[]>([]); // 一度でも開いたタブ（つないだままにする）
   const [confirm, setConfirm] = useState(false);
   const handles = useRef(new Map<string, TermHandle>());
 
+  const onlyKey = only?.join(",") ?? "";
   useEffect(() => {
     termApi.list().then(setItems, () => undefined);
-  }, []);
+  }, [onlyKey]);
 
-  const current = items.find((t) => t.id === active) ?? items[0];
+  const shown = items.filter((t) => (only ? only.includes(t.id) : !t.id.startsWith("s-")));
+  const current = shown.find((t) => t.id === active) ?? shown[0];
   useEffect(() => {
     if (open && current && !opened.includes(current.id)) setOpened((o) => [...o, current.id]);
   }, [open, current?.id]);
@@ -71,7 +75,7 @@ export function TerminalPanel({ open, height, active, onActive, onHeight, onClos
       <div class="term-grip" onPointerDown={drag} title="ドラッグで高さを変える" />
       <header class="term-head">
         <nav class="term-tabs">
-          {items.map((t) => (
+          {shown.map((t) => (
             <button key={t.id} class={`term-tab${t.id === current?.id ? " on" : ""}`} onClick={() => onActive(t.id)}>
               <span class={`term-dot ${dot(t)}`} />
               {t.name}

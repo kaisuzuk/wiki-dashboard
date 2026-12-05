@@ -9,6 +9,7 @@ export type ServerEvent =
   | MirrorEvent
   | ({ type: "outlook" } & OutlookStatus)
   | { type: "git"; what: string }
+  | { type: "sessions" }
   | ({ type: "credits" } & CreditsStatus);
 export type CreditUsage = { percent: number | null; used: number | null; limit: number | null; unit: string | null; resets: string | null };
 export type CreditItem = { id: string; name: string; ok: boolean; usage: CreditUsage | null; at: number | null; reason: string | null; configured: boolean };
@@ -96,7 +97,7 @@ export type GitStatus = { enabled: boolean; dir: string; hooks: boolean; changes
 /** AI が変えて、まだ確認していないファイル */
 export type ReviewItem = { path: string; kind: ChangeKind; at: number; updated: number; prompts: string[]; added: number; removed: number };
 export type SaveRecord = { id: string; at: number; path: string; before: string | null; after: string };
-export type ClaudeTurn = { id: string; at: number; end: number; session: string; prompt: string; files: GitChange[] };
+export type ClaudeTurn = { id: string; at: number; end: number; session: string; prompt: string; files: GitChange[]; agent?: "claude" | "copilot" };
 export type HistoryEntry =
   | { type: "save"; id: string; at: number; added: number; removed: number }
   | { type: "claude"; id: string; at: number; end?: number; prompt: string; added: number; removed: number }
@@ -138,6 +139,22 @@ export const gitApi = {
     fetch("/api/review/revert", { method: "POST", headers: WRITE_HEADERS, body: JSON.stringify({ path, source, id }) }).then(
       json<{ path: string; deleted: boolean }>,
     ),
+};
+
+/** 子セッション：リポジトリで AI と1つの作業をする場所 */
+export type Child = { id: string; repo: string; agent: string; title: string; related: string | null; created: number; term: string };
+export type RepoInfo = { id: string; name: string; path: string; exists: boolean };
+export type SessionsInfo = { repos: RepoInfo[]; agents: { id: string; name: string }[]; children: Child[] };
+export type RepoFile = { path: string; text: string; binary: boolean; size: number; truncated: boolean };
+
+export const sessionApi = {
+  list: () => fetch("/api/sessions").then(json<SessionsInfo>),
+  create: (body: { repo: string; agent: string; title: string; related: string | null }) =>
+    fetch("/api/sessions", { method: "POST", headers: WRITE_HEADERS, body: JSON.stringify(body) }).then(json<SessionsInfo & { created: string }>),
+  remove: (id: string) => fetch(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE", headers: WRITE_HEADERS }).then(json<SessionsInfo>),
+  tree: (repo: string, dir = "") =>
+    fetch(`/api/repo/tree?repo=${encodeURIComponent(repo)}&dir=${encodeURIComponent(dir)}`).then(json<{ entries: Entry[] }>),
+  file: (repo: string, path: string) => fetch(`/api/repo/file?repo=${encodeURIComponent(repo)}&path=${encodeURIComponent(path)}`).then(json<RepoFile>),
 };
 
 export const DIFF_PREFIX = "diff:";

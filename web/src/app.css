@@ -445,3 +445,39 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .home-ai { font-size: 12px; white-space: nowrap; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--sub); }
 .home-ai.has { border-color: var(--warn); color: var(--warn); font-weight: 700; }
 .home-ai:hover { background: var(--warn-soft); }
+
+/* セッションのタブ（S1-2） */
+.sess-tabs { display: flex; gap: 4px; overflow-x: auto; min-width: 0; }
+.sess-tab { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 6px; color: #b8c4d9; white-space: nowrap; max-width: 260px; }
+.sess-tab:hover { background: #22304f; }
+.sess-tab.on { background: var(--accent); color: #fff; font-weight: 700; }
+.sess-tab.add { color: #8fa3c7; border: 1px dashed #4a5a7a; }
+.sess-tab.add.on { border-style: solid; }
+.sess-tab-title { overflow: hidden; text-overflow: ellipsis; }
+.sess-agent { font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 4px; border: 1px solid currentColor; opacity: 0.85; }
+.editor-tabs { flex: none; padding: 4px 8px 0; border-bottom: 1px solid var(--line); background: var(--pane); gap: 2px; }
+.editor-tabs .tab { color: var(--sub); border-radius: 6px 6px 0 0; padding: 4px 10px; }
+.editor-tabs .tab.on { background: var(--bg); color: var(--ink); font-weight: 700; box-shadow: inset 0 2px 0 var(--accent); }
+.sess-page { padding: 24px 32px; max-width: 760px; }
+.sess-h { font-size: 22px; margin: 0 0 8px; }
+.sess-lead { color: var(--sub); margin: 0 0 18px; font-size: 14px; }
+.sess-form { display: flex; flex-direction: column; gap: 12px; }
+.sess-field { display: grid; grid-template-columns: 90px 1fr; align-items: center; gap: 10px; font-size: 14px; }
+.sess-field > span { color: var(--sub); font-weight: 700; }
+.sess-field input, .sess-field select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: #fff; }
+.sess-field .seg { max-width: 320px; }
+.sess-actions { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
+.sess-info { display: grid; grid-template-columns: 90px 1fr; gap: 6px 10px; margin: 8px 0 4px; font-size: 14px; }
+.sess-info dt { color: var(--sub); font-weight: 700; }
+.sess-info dd { margin: 0; }
+.sess-info code { font-size: 12px; color: var(--sub); margin-left: 6px; }
+.sess-note { color: var(--sub); font-size: 13px; margin-top: 18px; }
+.sess-empty pre, .sess-code { background: #1b2333; color: #d6deeb; padding: 10px 12px; border-radius: 6px; font-size: 13px; }
+.repo-view { padding: 0 0 24px; }
+.repo-head { position: sticky; top: 0; display: flex; align-items: baseline; gap: 8px; padding: 10px 24px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.repo-name { font-weight: 700; }
+.repo-dir { font-size: 12px; color: var(--sub); }
+.repo-ro { font-size: 11px; color: var(--sub); border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; }
+.repo-md { padding: 12px 32px; max-width: 900px; }
+.repo-code { margin: 0; padding: 12px 24px; font-family: "Cascadia Mono", Consolas, monospace; font-size: 13px; line-height: 1.55; white-space: pre; overflow-x: auto; }
+.g-agent { color: var(--sub); flex: none; }

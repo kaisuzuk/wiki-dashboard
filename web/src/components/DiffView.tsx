@@ -29,7 +29,7 @@ function describe(spec: DiffSpec): { title: string; before: string; after: strin
     case "save":
       return { title: `保存 ${time(spec.at)}`, before: "保存する前", after: "保存した内容" };
     case "claude":
-      return { title: `Claude の編集 ${time(spec.at)}`, before: "応答の前", after: "応答の後" };
+      return { title: `AI の編集 ${time(spec.at)}`, before: "応答の前", after: "応答の後" };
     case "commit":
       return { title: `コミット ${time(spec.at)}${spec.message ? `「${spec.message}」` : ""}`, before: "1つ前のコミット", after: "このコミット" };
     case "review":
@@ -301,6 +301,6 @@ function ReviewBar({ spec, isNew, onDone }: { spec: Extract<DiffSpec, { kind: "r
 }
 
 export function diffLabel(spec: DiffSpec): string {
-  const mark = { head: "変更", draft: "未保存", save: "保存", claude: "Claude", commit: "履歴", review: "確認" }[spec.kind];
+  const mark = { head: "変更", draft: "未保存", save: "保存", claude: "AI", commit: "履歴", review: "確認" }[spec.kind];
   return `${mark}：${baseName(spec.path)}`;
 }
