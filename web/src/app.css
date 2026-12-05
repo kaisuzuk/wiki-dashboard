@@ -94,9 +94,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .chip.st-none { background: #fbe3e3; color: #c23a3a; }
 
 /* 重ねて開く一覧 */
-.overlay { position: absolute; inset: 0; background: rgba(20, 33, 61, 0.28); display: flex; justify-content: center; align-items: flex-start; padding: 28px 20px; z-index: 10; overflow: auto; }
-.sheet { background: #fff; border-radius: 12px; box-shadow: 0 12px 40px rgba(20, 33, 61, 0.25); width: min(720px, 100%); display: flex; flex-direction: column; max-height: 100%; }
-.sheet.wide { width: min(1100px, 100%); }
+.overlay { position: absolute; inset: 0; background: rgba(20, 33, 61, 0.28); display: flex; justify-content: center; align-items: flex-start; padding: 28px 20px; z-index: 10; overflow: hidden; }
+.sheet { background: #fff; border-radius: 12px; box-shadow: 0 12px 40px rgba(20, 33, 61, 0.25); width: min(1100px, 100%); height: min(760px, 100%); display: flex; flex-direction: column; }
 .sheet-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 14px; border-bottom: 1px solid var(--line); }
 .sheet-tabs { display: flex; gap: 2px; flex-wrap: wrap; flex: 1; }
 .sheet-tabs button { padding: 4px 10px; border-radius: 6px; font-size: 13px; color: var(--sub); }
@@ -104,7 +103,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .sheet-reason { font-size: 12px; color: var(--accent); font-weight: 700; }
 .rules-btn { font-size: 12px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--sub); }
 .rules-btn.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
-.sheet-body { padding: 12px 16px 16px; overflow: auto; }
+.sheet-body { padding: 12px 16px 16px; overflow: auto; flex: 1; min-height: 0; }
 .board { display: flex; flex-direction: column; gap: 18px; }
 .board-top { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 18px; align-items: start; }
 .board-bottom { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; align-items: start; padding-top: 14px; border-top: 1px solid var(--line); }

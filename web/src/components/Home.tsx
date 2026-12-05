@@ -122,7 +122,7 @@ export function Home({ onOpen, onStart }: Props) {
 
       {overlay && (
         <div class="overlay" onClick={(e) => e.target === e.currentTarget && setOverlay(null)}>
-          <div class={`sheet${overlay.key === "all" ? " wide" : ""}`}>
+          <div class="sheet">
             <div class="sheet-head">
               <nav class="sheet-tabs">
                 <button class={overlay.key === "all" ? "on" : ""} onClick={() => setOverlay({ key: "all" })}>
