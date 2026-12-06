@@ -13,6 +13,8 @@ uv run wikidash --config /tmp/wikidash-s1.toml --wiki /tmp/wiki-sample-m3 --outl
 - Wiki には「TODOアプリの完了番号ずれ」（状態 doing、予定日は今日）が入る。
 - Wiki の Git 履歴がなければ、「変更と履歴」の「履歴を始める」を押しておく（確認待ちに必要）。
 
+最初からやり直すときは、サーバーを止めて `scripts/s1-demo/reset.sh /tmp/wiki-sample` を実行し、起動し直す（Wiki をサンプルから作り直し、その Wiki の Git 履歴・作業のタブ・AI の記録を消し、sample-todo を最初の版に戻す。/tmp の下の Wiki だけ）。
+
 ## 手順
 
 | # | すること | 成功の見え方 |
