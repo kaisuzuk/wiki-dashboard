@@ -1,8 +1,8 @@
 /**
- * 未保存の編集（F-42）。ブロックを編集中で保存していない内容を、ファイルごとに1つ覚える。
+ * 未保存の編集（F-42）。ノートを編集してまだ保存していない内容を、ファイルごとに1つ覚える。
  * タブを切り替えたり画面を読み直したりしても残す（localStorage）。保存・取り消しで消す。
  */
-export type Draft = { path: string; start: number; end: number; original: string; text: string; at: number };
+export type Draft = { path: string; start: number; end: number; original: string; text: string; at: number; whole?: boolean };
 
 const KEY = "wikidash.drafts";
 type Listener = () => void;

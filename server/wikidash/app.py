@@ -34,6 +34,7 @@ from .home import collect as collect_home
 from .indexes import regenerate as regenerate_indexes
 from .review import Review
 from . import repo_git
+from . import search as searching
 from .ai_status import AiStatus
 from .sessions import SessionStore, prompt_args, resume_args
 from . import worklog
@@ -42,14 +43,15 @@ from .term import TermManager
 from .credits import Credits
 from .outlook import Event, Outlook, demo_fetch, graph_fetch, merge_plan
 from .wiki.mirror import Mirror
-from .wiki.store import Conflict, NotFound, PathError, WikiStore
+from .wiki.store import Conflict, NotFound, PathError, WikiStore, nfc
 from .wiki.watch import watch_wiki
 
 log = logging.getLogger(__name__)
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws://localhost:* ws://127.0.0.1:*; "
-       "worker-src 'self' blob:")
+       "worker-src 'self' blob:; frame-src http://localhost:* http://127.0.0.1:* https://localhost:* https://127.0.0.1:*; "
+       "frame-ancestors 'none'")
 WRITE_HEADER = "x-wikidash"  # 書き込みに必須。ほかのサイトからは付けられない
 
 
@@ -112,6 +114,7 @@ def daily_path(day: dt.date) -> str:
     return f"1_daily/{year}-W{week:02d}/{day.isoformat()}.md"
 
 
+SAVE_MERGE = 300  # 画面からの保存（自動保存）は、同じファイルの続けての保存をこの秒数のあいだ1件にまとめる
 LOG_SCAN = 2000  # 保存履歴・Claude の編集の記録を id で探す範囲
 
 
@@ -423,7 +426,7 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         recent_writes[rel] = f.hash
         if git.exists:  # 保存履歴
             try:
-                await asyncio.to_thread(git.record_save, rel, before, text.encode("utf-8"))
+                await asyncio.to_thread(git.record_save, rel, before, text.encode("utf-8"), SAVE_MERGE)
                 broker.publish({"type": "git", "what": "save"})
             except GitError as e:
                 log.warning("保存履歴を残せない: %s", e)
@@ -837,6 +840,41 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         except NotFound:
             return err(404, "not_found")
 
+    # --- 検索（Wiki と、子セッションのリポジトリ。session がなければ Wiki） ---
+    wiki_files = searching.FileSet(config.wiki_root, tuple(config.excludes))
+    repo_files: dict[str, searching.FileSet] = {}
+
+    def file_set(request: Request) -> searching.FileSet | None:
+        sid = request.query_params.get("session", "")
+        if not sid or sid == "wiki":
+            return wiki_files
+        child, path = child_repo(request)
+        if child is None:
+            return None
+        if child.repo not in repo_files:
+            repo_files[child.repo] = searching.FileSet(path, REPO_EXCLUDES, use_git=repo_git.is_repo(path))
+        return repo_files[child.repo]
+
+    async def list_files(request: Request) -> Response:
+        """ファイル名で開く（Ctrl/⌘+P）ための一覧。"""
+        fs = file_set(request)
+        if fs is None:
+            return err(404, "no_session")
+        names = await asyncio.to_thread(fs.files)
+        return JSON({"files": [nfc(n) for n in names]})
+
+    async def search_text(request: Request) -> Response:
+        """全文検索（Ctrl/⌘+Shift+F）。q・case・regex・dir（対象フォルダー）。"""
+        fs = file_set(request)
+        if fs is None:
+            return err(404, "no_session")
+        q = request.query_params
+        try:
+            result = await searching.search(fs, q.get("q", ""), case=q.get("case") == "1", regex=q.get("regex") == "1", scope=q.get("dir", ""))
+        except searching.SearchError as e:
+            return err(400, e.code)
+        return JSON(result)
+
     def child_repo(request: Request):
         child = sessions.get(request.query_params.get("session", ""))
         repo = sessions.repos.get(child.repo) if child else None
@@ -1165,6 +1203,8 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         Route("/api/sessions/{id}/finish", session_finish, methods=["POST"]),
         Route("/api/repo/tree", repo_tree, methods=["GET"]),
         Route("/api/repo/file", repo_file, methods=["GET"]),
+        Route("/api/files", list_files, methods=["GET"]),
+        Route("/api/search", search_text, methods=["GET"]),
         Route("/api/repo/changes", repo_changes, methods=["GET"]),
         Route("/api/repo/diff", repo_diff, methods=["GET"]),
         Route("/api/repo/turns", repo_turns, methods=["GET"]),

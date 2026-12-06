@@ -1,9 +1,6 @@
 import MarkdownIt from "markdown-it";
 type Md = InstanceType<typeof MarkdownIt>;
 
-/** ノートの表示単位。行番号は 0 始まりで、end は含まない。 */
-export type Block = { start: number; end: number; source: string; html: string };
-
 /** 画像の src を、表示に使う URL に変える（Wiki 内の画像は /api/raw から読む）。 */
 export type ImageSrc = (src: string) => string;
 
@@ -18,44 +15,6 @@ export function createMarkdown(): Md {
     return image(tokens, idx, options, env, self);
   };
   return md;
-}
-
-const md = createMarkdown();
-
-/** 最上位のブロックごとに、元の行範囲と表示用の HTML に分ける。 */
-export function splitBlocks(text: string, imageSrc?: ImageSrc, renderer: Md = md): Block[] {
-  const env = { imageSrc };
-  const tokens = renderer.parse(text, env);
-  const lines = text.split("\n");
-  const blocks: Block[] = [];
-  let i = 0;
-  while (i < tokens.length) {
-    const t = tokens[i];
-    if (t.level !== 0 || !t.map) {
-      i++;
-      continue;
-    }
-    let j = i;
-    if (t.nesting === 1) {
-      let depth = 0;
-      for (; j < tokens.length; j++) {
-        depth += tokens[j].nesting;
-        if (depth === 0) break;
-      }
-    }
-    const [start, mapEnd] = t.map;
-    let end = mapEnd;
-    while (end > start + 1 && lines[end - 1].trim() === "") end--; // 後ろの空行は含めない
-    const slice = tokens.slice(i, j + 1);
-    blocks.push({
-      start,
-      end,
-      source: lines.slice(start, end).join("\n"),
-      html: renderer.renderer.render(slice, renderer.options, env),
-    });
-    i = j + 1;
-  }
-  return blocks;
 }
 
 function toLines(source: string): string[] {
@@ -89,7 +48,12 @@ export function rebaseBlock(latest: string, original: string, newSource: string)
 /** ノートのフォルダーを基準に、相対リンクを Wiki 内のパスにする。Wiki の外なら null。 */
 export function resolveLink(fromPath: string, href: string): string | null {
   if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith("//") || href.startsWith("#")) return null;
-  const clean = decodeURIComponent(href.split("#")[0].split("?")[0]);
+  let clean: string;
+  try {
+    clean = decodeURIComponent(href.split("#")[0].split("?")[0]);
+  } catch {
+    return null;
+  }
   if (!clean) return null;
   const parts = clean.startsWith("/") ? [] : fromPath.split("/").slice(0, -1);
   for (const seg of clean.split("/")) {

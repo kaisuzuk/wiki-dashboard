@@ -47,7 +47,7 @@ async function loadSource(spec: DiffSpec): Promise<DiffSource> {
   const d = drafts.get(spec.path);
   const before = file?.text ?? "";
   if (!d) return { path: spec.path, before, after: before };
-  const after = rebaseBlock(before, d.original, d.text) ?? replaceLines(before, d.start, d.end, d.text);
+  const after = d.whole ? d.text : (rebaseBlock(before, d.original, d.text) ?? replaceLines(before, d.start, d.end, d.text));
   return { path: spec.path, before, after };
 }
 

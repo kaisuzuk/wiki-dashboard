@@ -43,11 +43,14 @@ export const api = {
     const res = await fetch(`/api/file?path=${encodeURIComponent(path)}`);
     return res.status === 404 ? null : json<FileData>(res);
   },
-  async write(path: string, text: string, baseHash: string | null) {
+  /** keepalive：ページを閉じる直前の保存でも送り切る（本文が 64KB を超えるときは使えない） */
+  async write(path: string, text: string, baseHash: string | null, keepalive = false) {
+    const body = JSON.stringify({ path, text, baseHash });
     const res = await fetch("/api/file", {
       method: "PUT",
       headers: WRITE_HEADERS,
-      body: JSON.stringify({ path, text, baseHash }),
+      body,
+      keepalive: keepalive && body.length < 60000,
     });
     if (res.status === 409) throw new ConflictError((await res.json()).currentHash);
     return json<{ path: string; hash: string; mtime: number }>(res);

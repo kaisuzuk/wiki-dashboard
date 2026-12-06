@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rebaseBlock, replaceLines, resolveLink, splitBlocks } from "./blocks";
+import { createMarkdown, rebaseBlock, replaceLines, resolveLink } from "./blocks";
 
 const DAILY = `# 2026-12-04
 
@@ -16,29 +16,15 @@ const DAILY = `# 2026-12-04
 - 進捗: 解析を追加
 `;
 
-describe("splitBlocks", () => {
-  it("最上位のブロックごとに行範囲を持つ", () => {
-    const b = splitBlocks(DAILY);
-    expect(b.map((x) => [x.start, x.end])).toEqual([[0, 1], [2, 3], [4, 5], [6, 8], [9, 10], [11, 13]]);
-    expect(b[3].source).toBe("- 種別: 会議\n- 進捗: 週の予定を共有");
-    expect(b[3].html).toContain("<li>種別: 会議</li>");
-  });
-
+describe("createMarkdown", () => {
   it("生の HTML は文字として表示する", () => {
-    const b = splitBlocks("<script>alert(1)</script>\n");
-    expect(b[0].html).not.toContain("<script>");
-  });
-
-  it("コードブロックは1つのブロック", () => {
-    const b = splitBlocks("前\n\n```\na\n\nb\n```\n\n後\n");
-    expect(b.map((x) => x.source)).toEqual(["前", "```\na\n\nb\n```", "後"]);
+    expect(createMarkdown().render("<script>alert(1)</script>\n")).not.toContain("<script>");
   });
 });
 
 describe("replaceLines", () => {
   it("ブロックの行だけを差し替える", () => {
-    const b = splitBlocks(DAILY)[3];
-    const out = replaceLines(DAILY, b.start, b.end, "- 種別: 会議\n- 進捗: 済\n- 残課題: なし");
+    const out = replaceLines(DAILY, 6, 8, "- 種別: 会議\n- 進捗: 済\n- 残課題: なし");
     expect(out).toContain("- 進捗: 済\n- 残課題: なし\n\n### 09:40");
     expect(out.startsWith("# 2026-12-04\n")).toBe(true);
   });
@@ -61,9 +47,9 @@ describe("rebaseBlock", () => {
 
 describe("画像", () => {
   it("imageSrc で画像の URL を差し替える", () => {
-    const [b] = splitBlocks("![図](../_images/a.png)\n", (src) => `/api/raw?path=${encodeURIComponent(src)}`);
-    expect(b.html).toContain('src="/api/raw?path=..%2F_images%2Fa.png"');
-    expect(b.html).toContain('alt="図"');
+    const html = createMarkdown().render("![図](../_images/a.png)\n", { imageSrc: (src: string) => `/api/raw?path=${encodeURIComponent(src)}` });
+    expect(html).toContain('src="/api/raw?path=..%2F_images%2Fa.png"');
+    expect(html).toContain('alt="図"');
   });
 });
 

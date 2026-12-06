@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useReveal } from "./useReveal";
 import { baseName, parentDir, sessionApi, type Child, type DiffSpec, type Entry, type RepoChanges, type RepoFile, type SessionsInfo } from "../api";
 import { KIND } from "./GitPanel";
 import { RepoFileHistory } from "./RepoPanels";
@@ -284,8 +285,10 @@ export function RepoView({ repo, path }: { repo: string; path: string }) {
   }, [repo, path]);
   const isMd = /\.(md|markdown)$/i.test(path);
   const html = useMemo(() => (file && isMd ? md.render(file.text, { imageSrc: () => "" }) : ""), [file, isMd]);
+  const root = useRef<HTMLDivElement>(null);
+  useReveal(path, root, !!file);
   return (
-    <div class="repo-view">
+    <div class="repo-view" ref={root}>
       <div class="repo-head">
         <span class="repo-name">{baseName(path)}</span>
         <span class="repo-dir">{parentDir(path)}</span>

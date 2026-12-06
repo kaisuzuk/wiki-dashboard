@@ -20,6 +20,8 @@ def test_health(client):
     r = client.get("/api/health")
     assert r.status_code == 200 and r.json()["status"] == "ok"
     assert "default-src 'self'" in r.headers["content-security-policy"]
+    assert "frame-src http://localhost:* http://127.0.0.1:*" in r.headers["content-security-policy"]
+    assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
 
 
 def test_tree(client):

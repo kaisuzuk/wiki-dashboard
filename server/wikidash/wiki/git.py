@@ -209,11 +209,48 @@ class WikiGit:
                 break
         return out
 
-    def record_save(self, path: str, before: bytes | None, after: bytes) -> dict:
-        rec = {"id": uuid.uuid4().hex[:12], "at": time.time(), "path": path,
-               "before": self.hash_blob(before) if before is not None else None, "after": self.hash_blob(after)}
-        self.append("saves.jsonl", rec)
+    def record_save(self, path: str, before: bytes | None, after: bytes, merge: float = 0) -> dict:
+        """保存の前後を残す。同じファイルを続けて保存したとき（前の記録の後が今回の前）は、
+        前の記録の最初の保存から merge 秒以内なら、後と時刻を書き換えて1件にまとめる（自動保存で記録が増えすぎないように）。
+        まとめた記録の since は最初の保存の時刻。"""
+        before_h = self.hash_blob(before) if before is not None else None
+        rec = {"id": uuid.uuid4().hex[:12], "at": time.time(), "path": path, "before": before_h, "after": self.hash_blob(after)}
+        with self._lock:
+            if merge > 0 and (last := self._last_record("saves.jsonl")):
+                prev, offset = last
+                first = prev.get("since", prev.get("at", 0))
+                if prev.get("path") == path and prev.get("after") == before_h and rec["at"] - first <= merge:
+                    rec = {**prev, "after": rec["after"], "at": rec["at"], "since": first}
+                    f = self._meta("saves.jsonl")
+                    with f.open("r+b") as fh:
+                        fh.truncate(offset)
+                    if rec["before"] == rec["after"]:  # 元の内容に戻ったら記録は要らない
+                        return rec
+                    self.append("saves.jsonl", rec)
+                    return rec
+            self.append("saves.jsonl", rec)
         return rec
+
+    def _last_record(self, name: str) -> tuple[dict, int] | None:
+        """最後の1行と、その行の始まりの位置。"""
+        f = self.git_dir / "wikidash" / name
+        if not f.is_file():
+            return None
+        size = f.stat().st_size
+        with f.open("rb") as fh:
+            start = max(0, size - 65536)
+            fh.seek(start)
+            tail = fh.read()
+        body = tail.rstrip(b"\n")
+        if not body:
+            return None
+        cut = body.rfind(b"\n")
+        if cut < 0 and start > 0:
+            return None
+        try:
+            return orjson.loads(body[cut + 1:]), start + cut + 1
+        except orjson.JSONDecodeError:
+            return None
 
     # --- ファイルごとの履歴 ---
     EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"

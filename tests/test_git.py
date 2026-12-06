@@ -66,6 +66,36 @@ def test_save_history(client):
     assert src["before"] == f["text"] and src["after"] == "保存した本文\n"
 
 
+def test_autosave_merges_consecutive_saves(client, monkeypatch):
+    """同じファイルを続けて保存すると、最初の保存から5分のあいだは1件にまとめる。"""
+    init(client)
+    path = "5_notes/設計メモ.md"
+    f = client.get("/api/file", params={"path": path}).json()
+    now = [1000.0]
+    monkeypatch.setattr("wikidash.wiki.git.time.time", lambda: now[0])
+
+    def put(text):
+        h = client.get("/api/file", params={"path": path}).json()["hash"]
+        assert client.put("/api/file", json={"path": path, "text": text, "baseHash": h}, headers=W).status_code == 200
+
+    put("一\n")
+    now[0] += 2
+    put("一二\n")
+    now[0] += 200
+    put("一二三\n")
+    saves = [s for s in client.get("/api/git/saves").json()["saves"] if s["path"] == path]
+    assert len(saves) == 1 and saves[0]["at"] == 1202.0 and saves[0]["since"] == 1000.0
+    src = client.get("/api/git/source", params={"kind": "save", "id": saves[0]["id"]}).json()
+    assert src["before"] == f["text"] and src["after"] == "一二三\n"
+    now[0] += 120  # 最初の保存から5分を過ぎたら別の記録
+    put("一二三四\n")
+    saves = [s for s in client.get("/api/git/saves").json()["saves"] if s["path"] == path]
+    assert len(saves) == 2
+    now[0] += 1
+    put("一二三\n")  # まとめた結果が元の内容と同じなら記録は残さない
+    assert len([s for s in client.get("/api/git/saves").json()["saves"] if s["path"] == path]) == 1
+
+
 def test_claude_turn_records_changed_files(client, wiki):
     init(client)
     hook = lambda ev: client.post("/api/claude/hook", json={"hook_event_name": ev, "session_id": "s1", "prompt": "メモを直して"}, headers=W)
