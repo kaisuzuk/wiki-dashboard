@@ -16,7 +16,7 @@ const load = (): Record<string, number> => {
 
 const name = (it: AiItem) => (it.session === "wiki" ? "Wiki" : it.title);
 
-/** AI の知らせ：許可待ちと、応答が終わったもの（開くまで、1時間まで） */
+/** AI の知らせ：許可待ちと、応答が終わったもの（行を押すとその AI のターミナルを開く。応答の終わりは開くまで、1時間まで） */
 export function AiNotices({ now, onOpen }: { now: Date; onOpen: (session: string, term: string) => void }) {
   const items = useAi();
   const [seen, setSeen] = useState(load);
@@ -35,28 +35,20 @@ export function AiNotices({ now, onOpen }: { now: Date; onOpen: (session: string
       <div class="np-head">AI</div>
       {waiting.length + done.length === 0 && <div class="np-none">知らせはありません</div>}
       {waiting.map((it) => (
-        <div class="np-row" key={it.term}>
+        <button class="np-row np-link" key={it.term} title={it.notice || it.prompt} onClick={() => open(it)}>
           <span class="np-dot warn" />
           <b class="np-what">許可待ち</b>
-          <span class="np-title" title={it.notice || it.prompt}>
-            {name(it)}
-          </span>
-          <button class="btn small" onClick={() => open(it)}>
-            開く
-          </button>
-        </div>
+          <span class="np-title">{name(it)}</span>
+          <span class="np-arrow">›</span>
+        </button>
       ))}
       {done.map((it) => (
-        <div class="np-row" key={it.term}>
+        <button class="np-row np-link" key={it.term} title={it.prompt} onClick={() => open(it)}>
           <span class="np-dot" />
           <span class="np-what">応答が終わった</span>
-          <span class="np-title" title={it.prompt}>
-            {name(it)}
-          </span>
-          <button class="btn small" onClick={() => open(it)}>
-            開く
-          </button>
-        </div>
+          <span class="np-title">{name(it)}</span>
+          <span class="np-arrow">›</span>
+        </button>
       ))}
     </section>
   );

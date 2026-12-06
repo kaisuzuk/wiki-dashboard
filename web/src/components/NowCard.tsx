@@ -109,6 +109,26 @@ export function NowCard({ text, now }: Props) {
   const label = inInterrupt ? "● 割り込み中" : block?.meeting ? "● 会議中" : "● 記録中";
   const name = block ? (inInterrupt ? block.title.slice(INTERRUPT.length) || "割り込み" : block.title) : "";
 
+  const backBox = main && !form && (
+    <div class="rec-back">
+      <div class="rec-back-main">
+        <div class="rec-back-label">戻る先{main.day !== ymd(now) ? `（${main.day.slice(5).replace("-", "/")}）` : ""}</div>
+        <div class="rec-back-line" title={[main.title, backLine].filter(Boolean).join("　")}>
+          <b>{main.title}</b>
+          {backLine && <span class="rec-back-note">　{backLine}</span>}
+        </div>
+      </div>
+      <div class="rec-back-btns">
+        <button class="btn pri" disabled={busy} onClick={goBack}>
+          戻る
+        </button>
+        <button class="icon-btn" title="戻らない" onClick={() => setMain(null)}>
+          ×
+        </button>
+      </div>
+    </div>
+  );
+
   const body = !block ? (
     <div class="now-idle">
       <div class="now-idle-title">記録していません</div>
@@ -117,14 +137,18 @@ export function NowCard({ text, now }: Props) {
           最後の記録：{last.end} {last.title}
         </div>
       )}
+      {backBox}
     </div>
   ) : (
     <div class={`rec-card${block.meeting ? " meeting" : ""}${inInterrupt ? " interrupt" : ""}`}>
-      <div class="rec-label">{label}</div>
-      <div class="rec-title">{name}</div>
-      <div class="rec-time">
-        {block.start}〜（{duration(elapsed)}）
+      <div class="rec-label">
+        {label}
+        <span class="rec-time">
+          {block.start}〜（{duration(elapsed)}）
+        </span>
       </div>
+      <div class="rec-title">{name}</div>
+      {backBox}
       {form?.kind === "interrupt" ? (
         <form class="rec-form" onSubmit={(e) => (e.preventDefault(), interrupt(form.memo, form.note))} onKeyDown={keys}>
           <input placeholder="割り込みの内容" value={form.memo} onInput={(e) => setForm({ ...form, memo: e.currentTarget.value })} ref={autoFocus} />
@@ -177,29 +201,6 @@ export function NowCard({ text, now }: Props) {
         {msg && <span class={msg.warn ? "now-msg warn" : "now-msg"}>{msg.text}</span>}
       </div>
       {body}
-      {main && !form && (
-        <div class="rec-back">
-          <div class="rec-back-main">
-            <div class="rec-back-label">戻る先{main.day !== ymd(now) ? `（${main.day.slice(5).replace("-", "/")}）` : ""}</div>
-            <div class="rec-back-title" title={main.title}>
-              {main.title}
-            </div>
-            {backLine && (
-              <div class="rec-back-note" title={backLine}>
-                {backLine}
-              </div>
-            )}
-          </div>
-          <div class="rec-back-btns">
-            <button class="btn pri" disabled={busy} onClick={goBack}>
-              戻る
-            </button>
-            <button class="icon-btn" title="戻らない" onClick={() => setMain(null)}>
-              ×
-            </button>
-          </div>
-        </div>
-      )}
     </section>
   );
 }

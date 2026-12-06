@@ -81,7 +81,6 @@ export function App() {
     const xs = aiItems.filter((i) => i.session === session).map((i) => i.state);
     return xs.includes("waiting") ? "waiting" : xs.includes("running") ? "running" : xs.includes("idle") ? "idle" : null;
   };
-  const aiBusy = aiItems.filter((i) => i.state === "running" || i.state === "waiting");
   const [notice, setNotice] = useState<{ text: string; warn?: boolean } | null>(null);
   const begun = useRef(new Set<string>());
   const aiItemsRef = useRef(aiItems);
@@ -349,7 +348,6 @@ export function App() {
         </button>
         <button class={`toggle${layout.ai && layout.term ? " on" : ""}`} onClick={toggleAi}>
           AI の作業
-          {aiBusy.length > 0 && <span class={`toggle-badge${aiBusy.some((i) => i.state === "waiting") ? " warn" : ""}`}>{aiBusy.length}</span>}
         </button>
       </header>
       <div class="body">
