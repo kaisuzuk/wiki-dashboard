@@ -30,7 +30,7 @@ import { setPaused, useWorkState } from "../workState";
 import { asPaused, NowCard } from "./NowCard";
 import { AiNotices } from "./AiNotices";
 import { Meetings, OutlookPanel, useOutlook } from "./OutlookPanel";
-import { same, Timeline, type Sel } from "./Timeline";
+import { same, Timeline, type Cursor, type Sel } from "./Timeline";
 
 type Props = { onOpen: (path: string) => void; onOpenAi: (session: string, term: string) => void; activePath: string | null };
 /** あとから入れる1件（実績か予定） */
@@ -75,19 +75,14 @@ export function RightSidebar({ onOpen, onOpenAi, activePath }: Props) {
   const [offset, setOffset] = useState(0); // 表示する日（今日からの日数）
   const [today, setToday] = useState<FileData | null>(null);
   const [viewed, setViewed] = useState<FileData | null>(null);
-  const [view, setViewRaw] = useState<"actual" | "plan">("actual");
   const [draft, setDraft] = useState<Draft | null>(null);
-  const setView = (v: "actual" | "plan") => {
-    setViewRaw(v);
-    setDraft((d) => (d && d.kind !== v ? null : d));
-  };
   const [options, setOptions] = useState<Option[]>([]);
   const { paused } = useWorkState();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [selected, setSelected] = useState<Sel | null>(null);
-  const [cursor, setCursor] = useState<number | null>(null);
+  const [cursor, setCursor] = useState<Cursor | null>(null);
   const [clip, setClip] = useState<Clip | null>(null);
   const [undos, setUndos] = useState<Undo[]>([]);
 
@@ -175,8 +170,8 @@ export function RightSidebar({ onOpen, onOpenAi, activePath }: Props) {
     );
     if (ok) setDraft(null);
   };
-  const blank = (start: number, end?: number): Draft => ({
-    kind: view,
+  const blank = (kind: Draft["kind"], start: number, end?: number): Draft => ({
+    kind,
     start: fromMin(start),
     end: fromMin(end ?? start + 30),
     title: "",
@@ -227,10 +222,10 @@ export function RightSidebar({ onOpen, onOpenAi, activePath }: Props) {
     }
     return true;
   };
-  /** 貼る：空いているところを押した時刻に。押していなければコピーしたものと同じ時刻に */
+  /** 貼る：空いているところを押した列と時刻に。押していなければコピーしたものと同じ列・同じ時刻に */
   const paste = () => {
     if (!clip || busy) return false;
-    put(view, clip, cursor ?? clip.start);
+    put(cursor?.kind ?? clip.kind, clip, cursor?.m ?? clip.start);
     return true;
   };
   const removeSelected = async () => {
@@ -355,31 +350,22 @@ export function RightSidebar({ onOpen, onOpenAi, activePath }: Props) {
               ›
             </button>
           </div>
-          <div class="seg view-seg">
-            <button class={`seg-btn${view === "actual" ? " on" : ""}`} onClick={() => setView("actual")}>
-              実績
-            </button>
-            <button class={`seg-btn${view === "plan" ? " on" : ""}`} onClick={() => setView("plan")}>
-              予定
-            </button>
-          </div>
 
           <Timeline
-            view={view}
             plan={plan}
             blocks={blocks}
             now={now}
             isToday={offset === 0}
             busy={busy}
             ready={loaded}
-            selected={selected && selected.kind === view ? selected : null}
+            selected={selected}
             onSelect={(s) => (setSelected(s), setCursor(null), setDraft(null))}
             cursor={cursor}
             onCursor={setCursor}
             onCopyDrag={copyDrag}
-            onCreate={(m, e) => (setSelected(null), setCursor(null), setDraft(blank(m, e)))}
+            onCreate={(k, m, e) => (setSelected(null), setCursor(null), setDraft(blank(k, m, e)))}
             onRetime={retimeBlock}
-            draft={draft && draft.kind === view ? draft : null}
+            draft={draft}
             editor={draft && <DraftForm draft={draft} options={relatedOptions} busy={busy} onChange={setDraft} onSave={save} onCancel={() => setDraft(null)} />}
           />
           {error && <div class="rec-error">{error}</div>}

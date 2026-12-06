@@ -206,6 +206,12 @@ body.resizing-x iframe, body.resizing-x .xterm { pointer-events: none; }
 .day-today { margin-left: 6px; }
 .view-seg { flex: none; width: 120px; align-self: center; margin-bottom: 6px; }
 .sched { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px 16px 6px; border-top: 1px solid var(--line); scrollbar-gutter: stable; }
+.sched-body, .sched-heads { --gutter: 46px; --plan-left: var(--gutter); --plan-w: calc((100% - var(--gutter)) * 0.34); --actual-left: calc(var(--gutter) + (100% - var(--gutter)) * 0.34 + 6px); --actual-w: calc((100% - var(--gutter)) * 0.66 - 6px); }
+.sched-heads { position: sticky; top: -10px; z-index: 8; height: 22px; margin: -10px 0 4px; background: var(--pane); font-size: 11px; font-weight: 700; color: var(--sub); }
+.sched-heads span { position: absolute; top: 4px; }
+.sched-heads .plan { left: var(--plan-left); }
+.sched-heads .actual { left: var(--actual-left); }
+.sched-col.plan { position: absolute; top: 0; bottom: 0; left: var(--plan-left); width: var(--plan-w); background: rgba(154, 165, 184, 0.08); border-radius: 4px; pointer-events: none; }
 .sched-body { --gutter: 46px; position: relative; user-select: none; cursor: crosshair; }
 .sched-body.picking { cursor: ns-resize; }
 .sched-hour { position: absolute; left: var(--gutter); right: 0; border-top: 1px solid #e3e7ee; pointer-events: none; }
@@ -240,7 +246,7 @@ body.resizing-x iframe, body.resizing-x .xterm { pointer-events: none; }
 .sched-item.selected { box-shadow: 0 0 0 2px var(--accent); z-index: 4; }
 .sched-item.copy { opacity: 0.85; pointer-events: none; z-index: 6; }
 .sched-cursor { position: absolute; z-index: 3; left: var(--gutter); right: 0; border-top: 2px dashed var(--accent); pointer-events: none; }
-.sched-cursor span { position: absolute; left: calc(-1 * var(--gutter)); top: -9px; width: calc(var(--gutter) - 6px); text-align: center; color: var(--accent); font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.sched-cursor span { position: absolute; left: 2px; top: -16px; text-align: left; color: var(--accent); font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .sched-editor { position: absolute; z-index: 5; left: var(--gutter); right: 0; cursor: default; }
 .sched-now { position: absolute; left: calc(var(--gutter) - 4px); right: 0; border-top: 2px solid var(--warn); z-index: 3; pointer-events: none; }
 .sched-now::before { content: ""; position: absolute; left: -3px; top: -5px; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
