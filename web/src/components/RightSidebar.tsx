@@ -1,14 +1,18 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { api, ConflictError, type FileData } from "../api";
 import { events } from "../events";
 import {
+  addEntry,
+  addPlan,
   baseTitle,
+  fromMin,
   dailyPath,
   hhmm,
   newDaily,
   parseLog,
   parsePlan,
   relatedLink,
+  relatedPath,
   retime,
   running,
   startEntry,
@@ -22,8 +26,9 @@ import {
 import { OutlookPanel } from "./OutlookPanel";
 import { Timeline } from "./Timeline";
 
-type Prefill = { title: string; related: string; at: number };
-type Props = { onClose: () => void; onOpen: (path: string) => void; activePath: string | null; prefill?: Prefill | null };
+type Props = { onClose: () => void; onOpen: (path: string) => void; activePath: string | null };
+/** あとから入れる1件（実績か予定） */
+export type Draft = { kind: "actual" | "plan"; start: string; end: string; title: string; meeting: boolean; related: string; progress: string };
 type Paused = StartInput & { at: string };
 type Ending = { pause: boolean; progress: string; remaining: string };
 type Option = { path: string; label: string };
@@ -62,15 +67,14 @@ export async function loadOptions(): Promise<Option[]> {
 const duration = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}時間${m % 60}分` : `${m}分`);
 
 /** 今日の時間：作業記録の開始・終了・中断（F-38）と、予定・実績のタイムライン（F-39）。 */
-export function RightSidebar({ onClose, onOpen, activePath, prefill }: Props) {
+export function RightSidebar({ onClose, onOpen, activePath }: Props) {
   const [now, setNow] = useState(() => new Date());
   const [offset, setOffset] = useState(0); // 表示する日（今日からの日数）
   const [today, setToday] = useState<FileData | null>(null);
   const [viewed, setViewed] = useState<FileData | null>(null);
   const [view, setView] = useState<"actual" | "plan">("actual");
-  const [title, setTitle] = useState("");
-  const [meeting, setMeeting] = useState(false);
-  const [related, setRelated] = useState("");
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [interrupt, setInterrupt] = useState<string | null>(null);
   const [options, setOptions] = useState<Option[]>([]);
   const [ending, setEnding] = useState<Ending | null>(null);
   const [paused, setPaused] = useState<Paused[]>(loadPaused);
@@ -78,28 +82,12 @@ export function RightSidebar({ onClose, onOpen, activePath, prefill }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const [next, setNext] = useState<PlanItem | null>(null);
-  const titleRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 30_000);
     loadOptions().then(setOptions);
     return () => clearInterval(t);
   }, []);
-
-  // 開いているノートがタスクか案件なら、関連の初期値にする
-  useEffect(() => {
-    if (relatable(activePath)) setRelated(activePath);
-  }, [activePath]);
-
-  // ホームのタスクの ▶ から来たら、作業名と関連を入れて開始を待つ
-  useEffect(() => {
-    if (!prefill) return;
-    setTitle(prefill.title);
-    setMeeting(false);
-    setRelated(prefill.related);
-    setTimeout(() => titleRef.current?.focus(), 0);
-  }, [prefill?.at]);
 
   const path = dailyPath(now);
   const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
@@ -167,13 +155,49 @@ export function RightSidebar({ onClose, onOpen, activePath, prefill }: Props) {
     if (!input.title.trim() || busy) return;
     const ok = await mutate(path, (t) => startEntry(t, hhmm(new Date()), input));
     if (ok) {
-      setTitle("");
-      setMeeting(false);
       setEnding(null);
-      setNext(null);
       setNotice(null);
       setPaused((ps) => ps.filter((p) => p.title !== input.title));
     }
+  };
+
+  /** 割り込み：記録中の作業を中断にして、新しい作業を始める。中断した作業は「中断中」から再開できる */
+  const interruptWith = async (name: string) => {
+    if (!current || !name.trim() || busy) return;
+    const time = hhmm(new Date());
+    const info: Paused = { title: baseTitle(current.title), meeting: current.meeting, related: current.related && current.related !== "なし" ? current.related : null, at: time };
+    const ok = await mutate(path, (t) => startEntry(stopEntry(t, time, { pause: true }), time, { title: name, meeting: false, related: null }));
+    if (ok) {
+      setInterrupt(null);
+      setPaused((ps) => [info, ...ps.filter((p) => p.title !== info.title)]);
+    }
+  };
+
+  /** あとから入れる：実績は作業ログに、予定は「## 予定」に書く（表示している日の Daily） */
+  const save = async (d: Draft) => {
+    if (!d.title.trim() || toMin(d.end) <= toMin(d.start)) return;
+    const rel = d.related ? relatedLink(viewPath, d.related) : null;
+    const ok = await mutate(viewPath, (t) =>
+      d.kind === "plan" ? addPlan(t, d.start, d.end, d.title) : addEntry(t, { start: d.start, end: d.end, title: d.title, meeting: d.meeting, related: rel, progress: d.progress }),
+    );
+    if (ok) setDraft(null);
+  };
+  const blank = (start: number, end?: number): Draft => ({
+    kind: view,
+    start: fromMin(start),
+    end: fromMin(end ?? start + 30),
+    title: "",
+    meeting: false,
+    related: relatable(activePath) ? activePath : "",
+    progress: "",
+  });
+  /** 予定を押したら、同じ時刻と名前で実績に入れる準備をする（会議として） */
+  const copyPlan = (p: PlanItem) => setDraft({ ...blank(toMin(p.start), p.end ? toMin(p.end) : toMin(p.start) + 30), kind: "actual", title: p.title, meeting: true });
+  /** 実績をダブルクリックしたら、同じ内容をそのブロックのすぐ後ろに入れる準備をする */
+  const copyBlock = (b: LogBlock) => {
+    const s = b.end ? toMin(b.end) : toMin(b.start);
+    const len = b.end ? toMin(b.end) - toMin(b.start) : 30;
+    setDraft({ ...blank(s, s + Math.max(5, len)), kind: "actual", title: baseTitle(b.title), meeting: b.meeting, related: relatedPath(b.related, viewPath) ?? "" });
   };
 
   const finish = async (e: Ending) => {
@@ -187,14 +211,6 @@ export function RightSidebar({ onClose, onOpen, activePath, prefill }: Props) {
     }
   };
 
-  /** 予定を押したら、その予定の名前で記録を始める準備をする（会議として）。 */
-  const pickPlan = (p: PlanItem) => {
-    if (current) return setNext(p);
-    setTitle(p.title);
-    setMeeting(true);
-    setTimeout(() => titleRef.current?.focus(), 0);
-  };
-
   const retimeBlock = (b: LogBlock, s: string, e: string | null) => mutate(viewPath, (t) => retime(t, b, s, e));
 
   const nowMin = now.getHours() * 60 + now.getMinutes();
@@ -204,7 +220,7 @@ export function RightSidebar({ onClose, onOpen, activePath, prefill }: Props) {
     const end = b.end ? toMin(b.end) : offset === 0 ? nowMin : toMin(b.start);
     total[b.meeting ? "meeting" : "work"] += Math.max(0, end - toMin(b.start));
   }
-  const extra = [activePath, related].filter((p, i, a): p is string => relatable(p) && a.indexOf(p) === i && !options.some((o) => o.path === p));
+  const extra = [activePath, draft?.related ?? ""].filter((p, i, a): p is string => relatable(p) && a.indexOf(p) === i && !options.some((o) => o.path === p));
   const relatedOptions = [...extra.map((p) => ({ path: p, label: label(p) })), ...options];
 
   return (
@@ -217,91 +233,72 @@ export function RightSidebar({ onClose, onOpen, activePath, prefill }: Props) {
         </button>
       </div>
       <div class="right-body">
-        <section class="rec">
-          {current ? (
-            <div class={`rec-card${current.meeting ? " meeting" : ""}`}>
-              <div class="rec-label">{current.meeting ? "● 会議中" : "● 記録中"}</div>
-              <div class="rec-title">{current.title}</div>
-              <div class="rec-time">
-                {current.start}〜（{duration(elapsed)}）
-              </div>
-              {next && !ending && (
-                <div class="rec-next">
-                  <span>予定「{next.title}」を始めますか？</span>
+        {(current || notice || error) && (
+          <section class="rec">
+            {current && (
+              <div class={`rec-card${current.meeting ? " meeting" : ""}`}>
+                <div class="rec-label">{current.meeting ? "● 会議中" : "● 記録中"}</div>
+                <div class="rec-title">{current.title}</div>
+                <div class="rec-time">
+                  {current.start}〜（{duration(elapsed)}）
+                </div>
+                {ending ? (
+                  <form
+                    class="rec-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      finish(ending);
+                    }}
+                  >
+                    <input placeholder="進捗" value={ending.progress} onInput={(e) => setEnding({ ...ending, progress: e.currentTarget.value })} autoFocus />
+                    <input placeholder="残課題" value={ending.remaining} onInput={(e) => setEnding({ ...ending, remaining: e.currentTarget.value })} />
+                    <div class="rec-btns">
+                      <button type="button" class="btn" onClick={() => setEnding(null)}>
+                        戻る
+                      </button>
+                      <button type="submit" class="btn pri" disabled={busy}>
+                        {ending.pause ? "中断を記録" : "終了を記録"}
+                      </button>
+                    </div>
+                  </form>
+                ) : interrupt !== null ? (
+                  <form
+                    class="rec-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      interruptWith(interrupt);
+                    }}
+                  >
+                    <input placeholder="割り込みの作業名" value={interrupt} onInput={(e) => setInterrupt(e.currentTarget.value)} onKeyDown={(e) => e.key === "Escape" && setInterrupt(null)} autoFocus />
+                    <div class="rec-btns">
+                      <button type="button" class="btn" onClick={() => setInterrupt(null)}>
+                        戻る
+                      </button>
+                      <button type="submit" class="btn pri" disabled={busy || !interrupt.trim()}>
+                        割り込む
+                      </button>
+                    </div>
+                  </form>
+                ) : (
                   <div class="rec-btns">
-                    <button class="btn small" onClick={() => setNext(null)}>
-                      やめる
+                    <button class="btn" onClick={() => setInterrupt("")}>
+                      割り込み
                     </button>
-                    <button class="btn small pri" disabled={busy} onClick={() => start({ title: next.title, meeting: true, related: null })} title="記録中の作業はこの時刻で終えます">
-                      今の作業を終えて開始
+                    <span class="fill" />
+                    <button class="btn" onClick={() => setEnding({ pause: true, progress: "", remaining: "" })}>
+                      中断
+                    </button>
+                    <button class="btn pri" onClick={() => setEnding({ pause: false, progress: "", remaining: "" })}>
+                      終了
                     </button>
                   </div>
-                </div>
-              )}
-              {ending ? (
-                <form
-                  class="rec-form"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    finish(ending);
-                  }}
-                >
-                  <input placeholder="進捗（空なら未記入のまま）" value={ending.progress} onInput={(e) => setEnding({ ...ending, progress: e.currentTarget.value })} autoFocus />
-                  <input placeholder="残課題（空なら未記入のまま）" value={ending.remaining} onInput={(e) => setEnding({ ...ending, remaining: e.currentTarget.value })} />
-                  <div class="rec-btns">
-                    <button type="button" class="btn" onClick={() => setEnding(null)}>
-                      戻る
-                    </button>
-                    <button type="submit" class="btn pri" disabled={busy}>
-                      {ending.pause ? "中断を記録" : "終了を記録"}
-                    </button>
-                  </div>
-                </form>
-              ) : (
-                <div class="rec-btns">
-                  <button class="btn" onClick={() => setEnding({ pause: true, progress: "", remaining: "" })}>
-                    中断
-                  </button>
-                  <button class="btn pri" onClick={() => setEnding({ pause: false, progress: "", remaining: "" })}>
-                    終了
-                  </button>
-                </div>
-              )}
-            </div>
-          ) : (
-            <form
-              class="rec-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                start({ title, meeting, related: related ? relatedLink(path, related) : null });
-              }}
-            >
-              <input ref={titleRef} placeholder="作業名" value={title} onInput={(e) => setTitle(e.currentTarget.value)} />
-              <div class="rec-row2">
-                <div class="seg" role="radiogroup" aria-label="種別">
-                  {(["作業", "会議"] as const).map((k) => (
-                    <button type="button" role="radio" aria-checked={meeting === (k === "会議")} class={`seg-btn${meeting === (k === "会議") ? " on" : ""}`} onClick={() => setMeeting(k === "会議")} key={k}>
-                      {k}
-                    </button>
-                  ))}
-                </div>
-                <select class="rec-select" aria-label="関連" value={related} onChange={(e) => setRelated(e.currentTarget.value)}>
-                  <option value="">関連: なし</option>
-                  {relatedOptions.map((o) => (
-                    <option value={o.path} key={o.path}>
-                      関連: {o.label}
-                    </option>
-                  ))}
-                </select>
+                )}
               </div>
-              <button type="submit" class="btn pri start-btn" disabled={busy || !title.trim()}>
-                ▶ 開始
-              </button>
-            </form>
-          )}
-          {notice && !current && <div class="rec-notice">{notice}</div>}
-          {error && <div class="rec-error">{error}</div>}
-        </section>
+            )}
+            {notice && !current && <div class="rec-notice">{notice}</div>}
+            {error && <div class="rec-error">{error}</div>}
+          </section>
+        )}
 
         <OutlookPanel plan={today ? parsePlan(today.text) : []} now={now} />
 
@@ -346,6 +343,8 @@ export function RightSidebar({ onClose, onOpen, activePath, prefill }: Props) {
           </button>
         </div>
 
+        {draft && <DraftForm draft={draft} options={relatedOptions} busy={busy} onChange={setDraft} onSave={save} onCancel={() => setDraft(null)} />}
+
         <Timeline
           view={view}
           plan={plan}
@@ -354,9 +353,10 @@ export function RightSidebar({ onClose, onOpen, activePath, prefill }: Props) {
           isToday={offset === 0}
           busy={busy}
           ready={loaded}
-          onPickPlan={pickPlan}
+          onPickPlan={copyPlan}
+          onCopyBlock={copyBlock}
+          onCreate={(m) => setDraft(blank(m))}
           onRetime={retimeBlock}
-          onOpenDaily={() => shown && onOpen(viewPath)}
         />
 
         <div class="sched-foot">
@@ -372,5 +372,69 @@ export function RightSidebar({ onClose, onOpen, activePath, prefill }: Props) {
         </div>
       </div>
     </aside>
+  );
+}
+
+/** あとから入れる1件のフォーム（タイムラインの上に出す） */
+function DraftForm({ draft: d, options, busy, onChange, onSave, onCancel }: {
+  draft: Draft; options: Option[]; busy: boolean; onChange: (d: Draft) => void; onSave: (d: Draft) => void; onCancel: () => void;
+}) {
+  const set = (p: Partial<Draft>) => onChange({ ...d, ...p });
+  const valid = d.title.trim() && toMin(d.end) > toMin(d.start);
+  return (
+    <form
+      class="rec-form draft-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (valid) onSave(d);
+      }}
+      onKeyDown={(e) => e.key === "Escape" && onCancel()}
+    >
+      <div class="rec-row2">
+        <div class="seg">
+          {(["actual", "plan"] as const).map((k) => (
+            <button type="button" key={k} class={`seg-btn${d.kind === k ? " on" : ""}`} onClick={() => set({ kind: k })}>
+              {k === "actual" ? "実績" : "予定"}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div class="rec-row2">
+        <input type="time" step={300} class="draft-time" value={d.start} onInput={(e) => set({ start: e.currentTarget.value })} />
+        <span class="draft-sep">〜</span>
+        <input type="time" step={300} class="draft-time" value={d.end} onInput={(e) => set({ end: e.currentTarget.value })} />
+      </div>
+      <input placeholder={d.kind === "plan" ? "予定の名前" : "作業名"} value={d.title} onInput={(e) => set({ title: e.currentTarget.value })} autoFocus />
+      {d.kind === "actual" && (
+        <>
+          <div class="rec-row2">
+            <div class="seg">
+              {(["作業", "会議"] as const).map((k) => (
+                <button type="button" key={k} class={`seg-btn${d.meeting === (k === "会議") ? " on" : ""}`} onClick={() => set({ meeting: k === "会議" })}>
+                  {k}
+                </button>
+              ))}
+            </div>
+            <select class="rec-select" value={d.related} onChange={(e) => set({ related: e.currentTarget.value })}>
+              <option value="">関連: なし</option>
+              {options.map((o) => (
+                <option value={o.path} key={o.path}>
+                  関連: {o.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <input placeholder="進捗" value={d.progress} onInput={(e) => set({ progress: e.currentTarget.value })} />
+        </>
+      )}
+      <div class="rec-btns">
+        <button type="button" class="btn" onClick={onCancel}>
+          やめる
+        </button>
+        <button type="submit" class="btn pri" disabled={busy || !valid}>
+          入れる
+        </button>
+      </div>
+    </form>
   );
 }

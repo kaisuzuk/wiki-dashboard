@@ -7,7 +7,6 @@ import { useGitStatus } from "./gitStatus";
 import { events } from "./events";
 import { Explorer } from "./components/Explorer";
 import { Home } from "./components/Home";
-import type { Item } from "./home";
 import { NoteView } from "./components/NoteView";
 import { RightSidebar } from "./components/RightSidebar";
 import { StatusBar } from "./components/StatusBar";
@@ -75,7 +74,8 @@ export function App() {
   const [mirror, setMirror] = useState<MirrorStatus | null>(null);
   const [termMounted, setTermMounted] = useState(false); // 一度開いたら、閉じてもつないだままにする
   const [unsaved, setUnsaved] = useState(drafts.all().length);
-  const [prefill, setPrefill] = useState<{ title: string; related: string; at: number } | null>(null);
+  /** タスクノートの「新しい作業」から：作業名と関連を入れて新しい作業の画面を開く */
+  const [newFrom, setNewFrom] = useState<{ title: string; related: string; at: number } | null>(null);
   const sessions = useSessions();
   const aiItems = useAi();
   const aiOf = (session: string): AiState | null => {
@@ -95,7 +95,6 @@ export function App() {
     if (begun.current.has(c.id)) return;
     begun.current.add(c.id);
     setLayout((l) => ({ ...l, current: c.id, term: true, views: { ...l.views, [c.id]: l.views[c.id] ?? emptyView(c.id) } }));
-    setPrefill({ title: c.title, related: c.related ?? "", at: Date.now() });
     setTimeout(() => window.dispatchEvent(new Event(TERM_FOCUS)), 80);
     startWork(c.title, c.related ?? null).catch(() => setNotice({ text: `「${c.title}」の作業記録を始められませんでした`, warn: true }));
   };
@@ -188,11 +187,14 @@ export function App() {
     setLayout((l) => ({ ...l, views: { ...l.views, [id]: fn(l.views[id] ?? emptyView(id)) } }));
   const setCurrentView = (fn: (v: View) => View) => updateView(cur, fn);
 
-  /** セッションを切り替える。子セッションに入るとき、作業記録の入力欄にその作業を入れる（記録中の作業はそのまま） */
+  /** セッションを切り替える */
   const switchTo = (id: string) => {
+    if (id === NEW) setNewFrom(null);
     setLayout((l) => ({ ...l, current: id }));
-    const c = children.find((x) => x.id === id);
-    if (c) setPrefill({ title: c.title, related: c.related ?? "", at: Date.now() });
+  };
+  const newWork = (title: string, related: string) => {
+    setLayout((l) => ({ ...l, current: NEW }));
+    setNewFrom({ title, related, at: Date.now() });
   };
 
   /** Wiki のノートを開く（子セッションから開いたときは Wiki に切り替える） */
@@ -258,12 +260,6 @@ export function App() {
       return { ...v, tabs, active };
     });
 
-  /** ホームのタスクの ▶：右サイドバーを開き、作業名と関連を入れる */
-  const startTask = (item: Item) => {
-    setLayout((l) => ({ ...l, right: true }));
-    setPrefill({ title: item.title, related: item.path, at: Date.now() });
-  };
-
   const toggleRight = () => setLayout((l) => ({ ...l, right: !l.right }));
   /** AI の作業はターミナルの右に出す。閉じたターミナルで開くときはターミナルも開く */
   const toggleAi = () => setLayout((l) => (l.ai && l.term ? { ...l, ai: false } : { ...l, ai: true, term: true }));
@@ -312,7 +308,7 @@ export function App() {
   const agentShort = (id: string) => (id === "copilot" ? "Copilot" : id === "claude" ? "Claude" : (sessions?.agents.find((a) => a.id === id)?.name ?? id));
 
   const main = () => {
-    if (cur === NEW) return <NewSession info={sessions} onCreated={created} related={activeFile && !activeFile.startsWith("1_daily/") ? activeFile : null} />;
+    if (cur === NEW) return <NewSession key={newFrom?.at ?? 0} info={sessions} onCreated={created} onRecorded={() => switchTo(WIKI)} title={newFrom?.title} related={newFrom?.related} />;
     if (child) {
       if (activeSpec) return <DiffView spec={activeSpec} key={view.active} onOpen={openRepoFile} />;
       return view.active ? (
@@ -327,9 +323,9 @@ export function App() {
         />
       );
     }
-    if (view.active === HOME) return <Home onOpen={openFile} onStart={startTask} review={reviewCount} onReview={showReview} />;
+    if (view.active === HOME) return <Home onOpen={openFile} review={reviewCount} onReview={showReview} />;
     if (activeSpec) return <DiffView spec={activeSpec} key={view.active} onOpen={openFile} onReviewed={reviewed} />;
-    return <NoteView path={view.active} key={view.active} onOpen={openFile} />;
+    return <NoteView path={view.active} key={view.active} onOpen={openFile} onNewWork={newWork} />;
   };
 
   return (
@@ -445,7 +441,7 @@ export function App() {
         </div>
         {layout.right && (
           <SidePane width={layout.rightW ?? 320} onWidth={(w) => setLayout((l) => ({ ...l, rightW: w }))}>
-            <RightSidebar prefill={prefill} onClose={toggleRight} onOpen={openFile} activePath={activeFile} />
+            <RightSidebar onClose={toggleRight} onOpen={openFile} activePath={activeFile} />
           </SidePane>
         )}
       </div>

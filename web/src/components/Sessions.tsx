@@ -2,16 +2,21 @@ import { useEffect, useMemo, useState } from "preact/hooks";
 import { baseName, parentDir, sessionApi, type Child, type DiffSpec, type Entry, type RepoChanges, type RepoFile, type SessionsInfo } from "../api";
 import { KIND } from "./GitPanel";
 import { RepoFileHistory } from "./RepoPanels";
+import { startWork } from "../recordWork";
 import { createMarkdown } from "../markdown/blocks";
 import { label, loadOptions } from "./RightSidebar";
 
 const md = createMarkdown();
 const agentName = (info: SessionsInfo | null, id: string) => info?.agents.find((a) => a.id === id)?.name ?? id;
+/** リポジトリを選ばない＝AI なしで作業記録だけを始める */
+const NONE = "-";
 const repoOf = (info: SessionsInfo | null, id: string) => info?.repos.find((r) => r.id === id);
 
 /** 新しい作業（子セッション）を作る。画面の中で入力する（モーダルにしない）。 */
-export function NewSession({ info, onCreated, related: initial }: { info: SessionsInfo | null; onCreated: (c: Child) => void; related?: string | null }) {
-  const [title, setTitle] = useState("");
+export function NewSession({ info, onCreated, onRecorded, title: initialTitle, related: initial }: {
+  info: SessionsInfo | null; onCreated: (c: Child) => void; onRecorded: () => void; title?: string; related?: string | null;
+}) {
+  const [title, setTitle] = useState(initialTitle ?? "");
   const [repo, setRepo] = useState("");
   const [agent, setAgent] = useState("");
   const [related, setRelated] = useState(initial ?? "");
@@ -21,15 +26,22 @@ export function NewSession({ info, onCreated, related: initial }: { info: Sessio
   const [error, setError] = useState<string | null>(null);
   useEffect(() => void loadOptions().then(setOptions), []);
   useEffect(() => {
-    if (info && !repo) setRepo(info.repos.find((r) => r.exists)?.id ?? info.repos[0]?.id ?? "");
+    if (info && !repo) setRepo(info.repos.find((r) => r.exists)?.id ?? NONE);
     if (info && !agent) setAgent(info.agents[0]?.id ?? "");
   }, [info]);
 
   if (!info) return <div class="sess-page">読み込み中…</div>;
+  const recordOnly = repo === NONE;
+  const ready = !busy && !!repo && (recordOnly ? !!title.trim() : !!agent);
   const create = async () => {
     setBusy(true);
     setError(null);
     try {
+      if (recordOnly) {
+        if (await startWork(title.trim(), related || null)) onRecorded();
+        else setError("作業記録を始められませんでした");
+        return;
+      }
       const r = await sessionApi.create({ repo, agent, title: title.trim(), related: related || null, prompt });
       const c = r.children.find((x) => x.id === r.created);
       if (c) onCreated(c);
@@ -43,33 +55,28 @@ export function NewSession({ info, onCreated, related: initial }: { info: Sessio
   return (
     <div class="sess-page">
       <h1 class="sess-h">新しい作業</h1>
-      {info.repos.length === 0 ? (
-        <div class="sess-empty">
-          <p>~/.config/wikidash/config.toml にリポジトリを書いてください。</p>
-          <pre class="sess-code">{`[[repo]]\nname = "wiki-dashboard"\npath = "~/workspace/Github/wiki-dashboard"`}</pre>
-        </div>
-      ) : (
-        <div class="sess-form">
-          <label class="sess-field">
-            <span>作業名</span>
-            <input
-              value={title}
-              
-              onInput={(e) => setTitle(e.currentTarget.value)}
-              onKeyDown={(e) => e.key === "Enter" && !busy && repo && agent && create()}
-            />
-          </label>
-          <label class="sess-field">
-            <span>リポジトリ</span>
-            <select value={repo} onChange={(e) => setRepo(e.currentTarget.value)}>
-              {info.repos.map((r) => (
-                <option key={r.id} value={r.id} disabled={!r.exists}>
-                  {r.name}
-                  {r.exists ? "" : "（フォルダーがない）"}
-                </option>
-              ))}
-            </select>
-          </label>
+      <div class="sess-form">
+        <label class="sess-field">
+          <span>作業名</span>
+          <input
+            value={title}
+            onInput={(e) => setTitle(e.currentTarget.value)}
+            onKeyDown={(e) => e.key === "Enter" && ready && create()}
+          />
+        </label>
+        <label class="sess-field">
+          <span>リポジトリ</span>
+          <select value={repo} onChange={(e) => setRepo(e.currentTarget.value)}>
+            {info.repos.map((r) => (
+              <option key={r.id} value={r.id} disabled={!r.exists}>
+                {r.name}
+                {r.exists ? "" : "（フォルダーがない）"}
+              </option>
+            ))}
+            <option value={NONE}>なし（記録だけ）</option>
+          </select>
+        </label>
+        {!recordOnly && (
           <div class="sess-field">
             <span>AI</span>
             <div class="seg">
@@ -80,29 +87,31 @@ export function NewSession({ info, onCreated, related: initial }: { info: Sessio
               ))}
             </div>
           </div>
-          <label class="sess-field">
-            <span>関連</span>
-            <select value={related} onChange={(e) => setRelated(e.currentTarget.value)}>
-              <option value="">なし</option>
-              {options.map((o) => (
-                <option key={o.path} value={o.path}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          </label>
+        )}
+        <label class="sess-field">
+          <span>関連</span>
+          <select value={related} onChange={(e) => setRelated(e.currentTarget.value)}>
+            <option value="">なし</option>
+            {options.map((o) => (
+              <option key={o.path} value={o.path}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {!recordOnly && (
           <label class="sess-field top">
             <span>指示</span>
             <textarea rows={4} value={prompt} onInput={(e) => setPrompt(e.currentTarget.value)} />
           </label>
-          <div class="sess-actions">
-            <button class="btn pri" disabled={busy || !repo || !agent} onClick={create}>
-              作って始める
-            </button>
-            {error && <span class="warn">{error}</span>}
-          </div>
+        )}
+        <div class="sess-actions">
+          <button class="btn pri" disabled={!ready} onClick={create}>
+            {recordOnly ? "記録を始める" : "作って始める"}
+          </button>
+          {error && <span class="warn">{error}</span>}
         </div>
-      )}
+      </div>
     </div>
   );
 }

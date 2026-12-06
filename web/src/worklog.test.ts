@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { baseTitle, dailyPath, isoWeek, newDaily, parseLog, parsePlan, relatedLink, retime, running, startEntry, stopEntry } from "./worklog";
+import { addEntry, addPlan, relatedPath, baseTitle, dailyPath, isoWeek, newDaily, parseLog, parsePlan, relatedLink, retime, running, startEntry, stopEntry } from "./worklog";
 
 const DAILY = `# 2026-12-04
 
@@ -149,5 +149,44 @@ describe("中断", () => {
     t = stopEntry(t, "12:29", { pause: true });
     expect(t).toContain("### 10:45〜12:29 検討（中断）\n");
     expect(baseTitle("検討（中断）")).toBe("検討");
+  });
+});
+
+describe("あとから入れる", () => {
+  it("実績は開始時刻の順の位置に入る", () => {
+    let t = startEntry(DAILY, "13:00", { title: "午後", meeting: false, related: null });
+    t = addEntry(t, { start: "09:30", end: "10:00", title: "朝の確認", meeting: false, related: null });
+    t = addEntry(t, { start: "11:00", end: "11:30", title: "打合せ", meeting: true, related: null });
+    expect(parseLog(t).map((b) => [b.start, b.end, b.title, b.meeting])).toEqual([
+      ["09:00", "09:30", "定例会議", true],
+      ["09:30", "10:00", "朝の確認", false],
+      ["11:00", "11:30", "打合せ", true],
+      ["13:00", null, "午後", false],
+    ]);
+    expect(t).toContain("### 09:30〜10:00 朝の確認\n\n- 関連: なし\n- 進捗: 未記入\n- 残課題: 未記入\n\n### 11:00〜11:30 打合せ\n\n- 種別: 会議\n");
+  });
+  it("作業ログの節がなければ作る", () => {
+    const t = addEntry("# 2026-12-04\n\n## 予定\n", { start: "09:00", end: "09:30", title: "A", meeting: false, related: null });
+    expect(parseLog(t)).toHaveLength(1);
+  });
+  it("予定は時刻の順に入り、節がなければ作る", () => {
+    let t = addPlan(DAILY, "08:30", "09:00", "早朝");
+    t = addPlan(t, "23:00", "23:30", "夜");
+    const ps = parsePlan(t).map((p) => p.title);
+    expect(ps[0]).toBe("早朝");
+    expect(ps[ps.length - 1]).toBe("夜");
+    const u = addPlan("# 2026-12-04\n\n## 作業ログ\n", "10:00", "11:00", "会議");
+    expect(parsePlan(u).map((p) => p.title)).toEqual(["会議"]);
+    const e = addPlan("# d\n\n## 予定\n\n## 作業ログ\n", "10:00", "11:00", "X");
+    expect(e).toBe("# d\n\n## 予定\n\n- 10:00〜11:00 X\n\n## 作業ログ\n");
+  });
+});
+
+describe("関連のリンク", () => {
+  it("相対パスを Wiki のパスに戻す", () => {
+    const from = "1_daily/2026-W49/2026-12-04.md";
+    expect(relatedPath(relatedLink(from, "3_tasks/検索APIの改修.md"), from)).toBe("3_tasks/検索APIの改修.md");
+    expect(relatedPath(relatedLink(from, "2_projects/サンプル 案件/README.md"), from)).toBe("2_projects/サンプル 案件/README.md");
+    expect(relatedPath("なし", from)).toBeNull();
   });
 });

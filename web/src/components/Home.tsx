@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks"
 import type { ComponentChildren } from "preact";
 import { api } from "../api";
 import { events } from "../events";
-import { addDays, DAYS, md, readItems, RULES, triage, type Entry, type HomeFile, type Item, type Line, type Triage } from "../home";
+import { addDays, DAYS, md, readItems, RULES, triage, type Entry, type HomeFile, type Line, type Triage } from "../home";
 import { ymd } from "../worklog";
 
-type Props = { onOpen: (path: string) => void; onStart: (item: Item) => void; review?: number; onReview?: () => void };
+type Props = { onOpen: (path: string) => void; review?: number; onReview?: () => void };
 
 const WATCH = /^(1_daily|2_projects|3_tasks)\//;
 const WEEKDAY = "日月火水木金土";
@@ -14,7 +14,7 @@ const dow = (d: string) => {
   return WEEKDAY[new Date(y, m - 1, dd).getDay()];
 };
 
-export function Home({ onOpen, onStart, review = 0, onReview }: Props) {
+export function Home({ onOpen, review = 0, onReview }: Props) {
   const [files, setFiles] = useState<HomeFile[] | null>(null);
   const [error, setError] = useState(false);
   const [today, setToday] = useState(() => ymd(new Date()));
@@ -39,7 +39,7 @@ export function Home({ onOpen, onStart, review = 0, onReview }: Props) {
 
   const t = useMemo(() => triage(files ? readItems(files, today) : [], today), [files, today]);
   const [, m, d] = today.split("-").map(Number);
-  const p = { t, today, loaded: !!files, onOpen, onStart };
+  const p = { t, today, loaded: !!files, onOpen };
 
   return (
     <div class="home">
@@ -64,7 +64,7 @@ function summary(t: Triage): string {
   return `今日やるのは${n}件。${a ? `先に片づけるものが${a}件あります。` : "先に片づけるものはありません。"}`;
 }
 
-type ViewProps = { t: Triage; today: string; loaded: boolean; onOpen: (p: string) => void; onStart: (i: Item) => void };
+type ViewProps = { t: Triage; today: string; loaded: boolean; onOpen: (p: string) => void };
 
 const RULE_OF = {
   attention: [RULES.due.rule.replace(/のうち.*$/, "のうち、期限を過ぎたもの"), RULES.check.rule, RULES.stalled.rule],
@@ -77,8 +77,8 @@ const RULE_OF = {
  * 1画面に収まるホーム。左に「今日やる」と「待っているもの・動いている案件」、右に「先に片づける」。
  * 列の高さから各まとまりに出せる行数を決め、入らない分は「ほか N件」にまとめる。押すとそのまとまりの枠の中だけで全部を見られる。
  */
-function Board({ t, loaded, onOpen, onStart }: ViewProps) {
-  const row = { onOpen, onStart };
+function Board({ t, loaded, onOpen }: ViewProps) {
+  const row = { onOpen };
   const lines = (ls: Line[]) => ls.map((l) => <Row key={l.item.path} line={l} {...row} />);
   const [left, leftH] = useHeight();
   const [right, rightH] = useHeight();
@@ -173,22 +173,14 @@ function Block(p: { cls?: string; title: string; n: number; rules: keyof typeof 
   );
 }
 
-/** 1件の行。どこでも同じ形：題名 ・ 理由や補足 ・ ▶（1行） */
-function Row({ line: { item: i, note, warn }, onOpen, onStart }: { line: Line; onOpen: (p: string) => void; onStart: (i: Item) => void }) {
-  const startable = i.kind === "task" && i.status !== "done" && i.status !== "dropped";
+/** 1件の行。どこでも同じ形：題名 ・ 理由や補足（1行）。押すとノートを開く */
+function Row({ line: { item: i, note, warn }, onOpen }: { line: Line; onOpen: (p: string) => void }) {
   return (
     <li class={`row${i.status === "done" ? " done" : ""}`} title={note ? `${i.title}：${note}` : i.title}>
       <button class="row-title" onClick={() => onOpen(i.path)}>
         {i.title}
       </button>
       <span class={`row-note${warn ? " warn" : ""}`}>{note}</span>
-      {startable ? (
-        <button class="task-start" title="右の「今日の時間」に入れる" aria-label={`${i.title} を開始する`} onClick={() => onStart(i)}>
-          ▶
-        </button>
-      ) : (
-        <span class="task-start-space" />
-      )}
     </li>
   );
 }

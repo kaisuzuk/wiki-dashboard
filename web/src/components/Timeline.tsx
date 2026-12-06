@@ -9,9 +9,13 @@ type Props = {
   isToday: boolean;
   busy: boolean;
   ready: boolean;
+  /** 予定を押した（実績に入れる） */
   onPickPlan: (p: PlanItem) => void;
+  /** 実績をダブルクリックした（同じ内容をすぐ後ろに入れる） */
+  onCopyBlock: (b: LogBlock) => void;
+  /** 空いているところをダブルクリックした（その時刻から入れる） */
+  onCreate: (minute: number) => void;
   onRetime: (b: LogBlock, start: string, end: string | null) => Promise<unknown>;
-  onOpenDaily: () => void;
 };
 type Mode = "move" | "start" | "end";
 type Drag = { key: number; mode: Mode; y0: number; delta: number; moved: boolean };
@@ -23,7 +27,7 @@ const snap = (m: number) => Math.round(m / STEP) * STEP;
 const unfilled = (v: string) => !v || v === "未記入";
 
 /** 予定と実績のタイムライン（F-39）。実績は上下の端と本体をドラッグして5分単位で調整する。 */
-export function Timeline({ view, plan, blocks, now, isToday, busy, ready, onPickPlan, onRetime, onOpenDaily }: Props) {
+export function Timeline({ view, plan, blocks, now, isToday, busy, ready, onPickPlan, onCopyBlock, onCreate, onRetime }: Props) {
   const [drag, setDrag] = useState<Drag | null>(null);
   const [saving, setSaving] = useState<{ key: number; start: number; end: number | null } | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -76,7 +80,7 @@ export function Timeline({ view, plan, blocks, now, isToday, busy, ready, onPick
     if (!drag) return;
     const next = span(b, key);
     setDrag(null);
-    if (!drag.moved) return onOpenDaily();
+    if (!drag.moved) return;
     const start = fromMin(next.start);
     const end = next.end === null ? null : fromMin(next.end);
     if (start === b.start && end === b.end) return;
@@ -89,13 +93,21 @@ export function Timeline({ view, plan, blocks, now, isToday, busy, ready, onPick
 
   return (
     <div class="sched" ref={box}>
-      <div class="sched-body" style={{ height: `${(to - from) * PX + 16}px` }}>
+      <div
+        class="sched-body"
+        style={{ height: `${(to - from) * PX + 16}px` }}
+        onDblClick={(e) => {
+          if ((e.target as HTMLElement).closest(".sched-item")) return;
+          const top = (e.currentTarget as HTMLElement).getBoundingClientRect().top;
+          onCreate(Math.floor((from + (e.clientY - top) / PX) / 15) * 15);
+        }}
+      >
         {hours.map((h) => (
           <div class="sched-hour" key={h} style={{ top: `${y(h * 60)}px` }}>
             {!(isToday && Math.abs(h * 60 - nowMin) <= 12) && <span>{h}:00</span>}
           </div>
         ))}
-        {empty && <div class="sched-empty">{view === "actual" ? "この日の作業ログはまだありません" : "「## 予定」に時刻のある行がありません"}</div>}
+        {empty && <div class="sched-empty">ありません</div>}
 
         {view === "plan" &&
           plan.map((p, i) => {
@@ -107,7 +119,7 @@ export function Timeline({ view, plan, blocks, now, isToday, busy, ready, onPick
                 key={`p${i}`}
                 class={`sched-item plan${isToday && e <= nowMin ? " past" : ""}`}
                 style={{ top: `${y(s)}px`, height: `${h}px` }}
-                title={`${p.start}〜${p.end ?? ""} ${p.title}\nクリックでこの予定の記録を始める`}
+                title={`${p.start}〜${p.end ?? ""} ${p.title}`}
                 onClick={() => onPickPlan(p)}
               >
                 {h >= LABEL_MIN && (
@@ -133,7 +145,8 @@ export function Timeline({ view, plan, blocks, now, isToday, busy, ready, onPick
                 key={`b${key}`}
                 class={`sched-item actual${b.meeting ? " meeting" : ""}${b.end === null ? " running" : ""}${active ? " dragging" : ""}${saving?.key === key ? " saving" : ""}`}
                 style={{ top: `${y(v.start)}px`, height: `${h}px` }}
-                title={`${b.start}〜${b.end ?? "記録中"} ${b.title}\n進捗: ${b.progress || "未記入"}\nドラッグで5分単位に調整、クリックで Daily を開く`}
+                title={`${b.start}〜${b.end ?? "記録中"} ${b.title}\n進捗: ${b.progress || "未記入"}`}
+                onDblClick={() => onCopyBlock(b)}
                 onPointerDown={(e) => down(e, key, b.end === null ? "start" : "move")}
                 onPointerMove={move}
                 onPointerUp={() => up(b, key)}

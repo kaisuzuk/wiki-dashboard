@@ -98,6 +98,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 
 .note { padding: 16px 28px; transition: background 0.6s; }
 .note.flash { background: #fff8e6; }
+.note-work { margin-left: auto; align-self: center; }
 .note-head { display: flex; align-items: baseline; gap: 16px; border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 12px; }
 .note-path { font-weight: 700; }
 .note-meta { color: var(--sub); font-size: 12px; }
@@ -134,6 +135,11 @@ body.resizing-x iframe, body.resizing-x .xterm { pointer-events: none; }
 .rec-title { font-weight: 700; overflow-wrap: anywhere; }
 .rec-time { font-size: 12px; color: var(--sub); }
 .rec-btns { display: flex; justify-content: flex-end; gap: 6px; margin-top: 2px; }
+.rec-btns .fill { flex: 1; }
+.draft-form { margin: 0 12px 8px; padding: 8px; border: 1px solid var(--accent); border-radius: 8px; background: #f3f6ff; flex: none; }
+.draft-form .rec-row2 { align-items: center; }
+.draft-time { flex: 1; min-width: 0; font: inherit; font-size: 13px; padding: 3px 4px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.draft-sep { color: var(--sub); }
 .rec-error { color: var(--warn); font-size: 12px; margin-top: 6px; }
 .rec-section { padding: 6px 12px 8px; border-bottom: 1px solid var(--line); }
 .rec-head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 700; color: #4a5568; margin-bottom: 4px; }

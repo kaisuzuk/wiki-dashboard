@@ -3,9 +3,13 @@ import { api, ConflictError, type FileData } from "../api";
 import { events } from "../events";
 import { rebaseBlock, replaceLines, resolveLink, splitBlocks } from "../markdown/blocks";
 import { BlockEditor } from "./BlockEditor";
+import { label } from "./RightSidebar";
 import { drafts, type Draft } from "../drafts";
 
-type Props = { path: string; onOpen: (path: string) => void };
+/** タスクと案件のノートから新しい作業を始められる */
+const workable = (p: string) => /\.md$/i.test(p) && (p.startsWith("3_tasks/") || /^2_projects\/[^/]+\/README\.md$/i.test(p)) && !/\/_[^/]*$/.test(p);
+
+type Props = { path: string; onOpen: (path: string) => void; onNewWork?: (title: string, related: string) => void };
 type Editing = { start: number; end: number; original: string; initial?: string };
 type ConflictState = { mine: string; editing: Editing; base: FileData; latest: FileData };
 
@@ -16,7 +20,7 @@ const isImage = (p: string) => /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(p);
  * ノートを整形して表示し、クリックしたブロックだけを Markdown で編集する（F-40）。
  * ほかで変わったらすぐ読み直す（F-07）。編集中に変わったときは、保存時に取り込み直す。
  */
-export function NoteView({ path, onOpen }: Props) {
+export function NoteView({ path, onOpen, onNewWork }: Props) {
   const [file, setFile] = useState<FileData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState(false);
@@ -184,7 +188,12 @@ export function NoteView({ path, onOpen }: Props) {
       <div class="note-head">
         <div class="note-path">{path}</div>
         {file && <div class="note-meta">更新 {new Date(file.mtime * 1000).toLocaleString("ja-JP")}</div>}
-        {staleWhileEditing && <div class="note-badge">編集中にほかで変更あり（保存時に取り込みます）</div>}
+        {staleWhileEditing && <div class="note-badge">編集中にほかで変更あり</div>}
+        {onNewWork && workable(path) && (
+          <button class="btn small pri note-work" onClick={() => onNewWork(label(path), path)}>
+            新しい作業
+          </button>
+        )}
       </div>
       {error && <div class="note-error">{error}</div>}
       {notice && <div class="note-notice">{notice}</div>}

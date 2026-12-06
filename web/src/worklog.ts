@@ -83,6 +83,18 @@ export function relatedLink(fromPath: string, target: string): string {
   return `[${name}](${href})`;
 }
 
+/** 関連のリンク（`[名前](相対パス)`）を、Wiki の中のパスに戻す。読めなければ null */
+export function relatedPath(link: string, fromPath: string): string | null {
+  const m = /\]\(<?([^)>]+)>?\)/.exec(link);
+  if (!m || /^[a-z]+:/i.test(m[1])) return null;
+  const out = fromPath.split("/").slice(0, -1);
+  for (const part of decodeURI(m[1]).split("/")) {
+    if (part === "..") out.pop();
+    else if (part && part !== ".") out.push(part);
+  }
+  return out.join("/");
+}
+
 function section(lines: string[]): { start: number; end: number } | null {
   const start = lines.findIndex((l) => l.trim() === LOG_HEADING);
   if (start < 0) return null;
@@ -153,35 +165,57 @@ export function startEntry(text: string, time: string, input: StartInput): strin
   const title = input.title.replace(/\s+/g, " ").trim();
   if (!title) throw new Error("作業名が空です");
   const lines = stopEntry(text, time).split("\n");
-  let sec = section(lines);
-  if (!sec) {
-    // 「## 作業ログ」がなければ、下書きの節の前（なければ最後）に作る
-    let at = lines.findIndex((l) => /^## 下書き/.test(l));
-    if (at < 0) {
-      while (lines.length && lines[lines.length - 1].trim() === "") lines.pop();
-      lines.push("");
-      at = lines.length;
-    }
-    lines.splice(at, 0, LOG_HEADING, "");
-    sec = { start: at, end: at + 2 };
+  const sec = ensureSection(lines);
+  return insertBlock(lines, sec, sec.end, blockLines(time, null, title, input.meeting, input.related, EMPTY, EMPTY));
+}
+
+/** 「## 作業ログ」の範囲。なければ下書きの節の前（なければ最後）に作る。 */
+function ensureSection(lines: string[]): { start: number; end: number } {
+  const sec = section(lines);
+  if (sec) return sec;
+  let at = lines.findIndex((l) => /^## 下書き/.test(l));
+  if (at < 0) {
+    while (lines.length && lines[lines.length - 1].trim() === "") lines.pop();
+    lines.push("");
+    at = lines.length;
   }
-  let end = sec.end;
-  while (end > sec.start + 1 && lines[end - 1].trim() === "") end--;
-  const block = [
+  lines.splice(at, 0, LOG_HEADING, "");
+  return { start: at, end: at + 2 };
+}
+
+function blockLines(start: string, end: string | null, title: string, meeting: boolean, related: string | null, progress: string, remaining: string): string[] {
+  return [
+    `### ${start}〜${end ?? ""} ${title}`,
     "",
-    `### ${time}〜 ${title}`,
-    "",
-    ...(input.meeting ? ["- 種別: 会議"] : []),
-    `- 関連: ${input.related ?? "なし"}`,
-    `- 進捗: ${EMPTY}`,
-    `- 残課題: ${EMPTY}`,
-    "",
+    ...(meeting ? ["- 種別: 会議"] : []),
+    `- 関連: ${related ?? "なし"}`,
+    `- 進捗: ${progress || EMPTY}`,
+    `- 残課題: ${remaining || EMPTY}`,
   ];
-  const rest = lines.slice(sec.end);
-  const head = lines.slice(0, end);
-  const out = [...head, ...block, ...rest];
+}
+
+/** at の行の前にブロックを入れる（前後に空行を1つずつ） */
+function insertBlock(lines: string[], sec: { start: number; end: number }, at: number, block: string[]): string {
+  let head = at;
+  while (head > sec.start + 1 && lines[head - 1].trim() === "") head--;
+  let tail = at;
+  while (tail < sec.end && lines[tail].trim() === "") tail++;
+  const rest = lines.slice(tail);
+  const out = [...lines.slice(0, head), "", ...block, "", ...rest];
   if (rest.length === 0 && out[out.length - 1] !== "") out.push("");
   return out.join("\n");
+}
+
+export type EntryInput = { start: string; end: string; title: string; meeting: boolean; related: string | null; progress?: string; remaining?: string };
+
+/** あとから時間ブロックを入れる。作業ログの中で開始時刻の順になる位置に置く。 */
+export function addEntry(text: string, input: EntryInput): string {
+  const title = input.title.replace(/\s+/g, " ").trim();
+  if (!title) throw new Error("作業名が空です");
+  const lines = text.split("\n");
+  const sec = ensureSection(lines);
+  const after = parseLog(lines.join("\n")).find((b) => toMin(b.start) > toMin(input.start));
+  return insertBlock(lines, sec, after ? after.line : sec.end, blockLines(input.start, input.end, title, input.meeting, input.related, input.progress ?? "", input.remaining ?? ""));
 }
 
 // --- 予定 ---
@@ -204,6 +238,34 @@ export function parsePlan(text: string): PlanItem[] {
     items.push({ start: t(m[1]), end: m[2] ? t(m[2]) : null, title: m[3].replace(OUTLOOK, ""), outlook: OUTLOOK.test(m[3]) });
   }
   return items.sort((a, b) => toMin(a.start) - toMin(b.start));
+}
+
+/** 「## 予定」に `- HH:MM〜HH:MM タイトル` を足す。時刻の順になる位置に置き、節がなければ作る。 */
+export function addPlan(text: string, start: string, end: string, title: string): string {
+  const t = title.replace(/\s+/g, " ").trim();
+  if (!t) throw new Error("予定の名前が空です");
+  const lines = text.split("\n");
+  const line = `- ${start}〜${end} ${t}`;
+  let at = lines.findIndex((l) => l.trim() === "## 予定");
+  if (at < 0) {
+    const h1 = lines.findIndex((l) => /^# /.test(l));
+    const pos = h1 >= 0 ? h1 + 1 : 0;
+    lines.splice(pos, 0, "", "## 予定", "", line);
+    return lines.join("\n");
+  }
+  let end2 = at + 1;
+  while (end2 < lines.length && !/^## /.test(lines[end2])) end2++;
+  let pos = -1;
+  let last = at;
+  for (let i = at + 1; i < end2; i++) {
+    const m = PLAN_LINE.exec(lines[i]);
+    if (lines[i].trim()) last = i;
+    if (m && pos < 0 && toMin(m[1].replace("：", ":")) > toMin(start)) pos = i;
+  }
+  if (pos < 0) pos = last + 1;
+  if (pos === at + 1 && lines[pos]?.trim() === "") pos++;
+  lines.splice(pos, 0, ...(lines[pos] !== undefined && /^## /.test(lines[pos]) ? [line, ""] : [line]));
+  return lines.join("\n");
 }
 
 // --- 時刻 ---
