@@ -9,7 +9,8 @@ export type ServerEvent =
   | MirrorEvent
   | ({ type: "outlook" } & OutlookStatus)
   | { type: "git"; what: string }
-  | { type: "sessions" }
+  | { type: "sessions"; created?: string }
+  | { type: "child-done"; id: string; title: string; outcome: "done" | "paused"; report: boolean; delivered: boolean }
   | ({ type: "credits" } & CreditsStatus);
 export type CreditUsage = { percent: number | null; used: number | null; limit: number | null; unit: string | null; resets: string | null };
 export type CreditItem = { id: string; name: string; ok: boolean; usage: CreditUsage | null; at: number | null; reason: string | null; configured: boolean };
@@ -142,15 +143,23 @@ export const gitApi = {
 };
 
 /** 子セッション：リポジトリで AI と1つの作業をする場所 */
-export type Child = { id: string; repo: string; agent: string; title: string; related: string | null; created: number; term: string };
+export type Child = {
+  id: string; repo: string; agent: string; title: string; related: string | null; created: number; term: string;
+  prompt: string; state: "active" | "reporting"; outcome: "done" | "paused" | null;
+};
 export type RepoInfo = { id: string; name: string; path: string; exists: boolean };
 export type SessionsInfo = { repos: RepoInfo[]; agents: { id: string; name: string }[]; children: Child[] };
 export type RepoFile = { path: string; text: string; binary: boolean; size: number; truncated: boolean };
 
 export const sessionApi = {
   list: () => fetch("/api/sessions").then(json<SessionsInfo>),
-  create: (body: { repo: string; agent: string; title: string; related: string | null }) =>
+  create: (body: { repo: string; agent: string; title: string; related: string | null; prompt: string }) =>
     fetch("/api/sessions", { method: "POST", headers: WRITE_HEADERS, body: JSON.stringify(body) }).then(json<SessionsInfo & { created: string }>),
+  /** 作業を閉じる：AI に報告を書かせ、書けたら親（Wiki）の AI に渡す */
+  finish: (id: string, outcome: "done" | "paused") =>
+    fetch(`/api/sessions/${encodeURIComponent(id)}/finish`, { method: "POST", headers: WRITE_HEADERS, body: JSON.stringify({ outcome }), signal: AbortSignal.timeout(15000) }).then(
+      json<SessionsInfo>,
+    ),
   remove: (id: string) =>
     fetch(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE", headers: WRITE_HEADERS, signal: AbortSignal.timeout(15000) }).then(json<SessionsInfo>),
   tree: (repo: string, dir = "") =>

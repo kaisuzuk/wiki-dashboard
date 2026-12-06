@@ -33,7 +33,7 @@ from .events import Broker
 from .home import collect as collect_home
 from .indexes import regenerate as regenerate_indexes
 from .review import Review
-from .sessions import SessionStore
+from .sessions import SessionStore, dir_args, prompt_args
 from .wiki.git import GitError, WikiGit
 from .term import TermManager
 from .credits import Credits
@@ -143,6 +143,24 @@ def claude_settings(state_dir: Path, port: int) -> Path:
     return path
 
 
+REPORT_WAIT = 240  # 子セッションの報告を待つ秒数（過ぎたら報告なしで親に渡す）
+AI_CLI = Path(__file__).with_name("ai_cli.py")
+
+
+def parent_prompt(port: int, sessions) -> str:
+    """親（Wiki）の Claude Code に足すシステムプロンプト：子セッションの作り方と報告の受け方。"""
+    cli = f"{shlex.quote(sys.executable)} {shlex.quote(str(AI_CLI))} {port}"
+    repos = "、".join(f"{r.id}（{r.name}）" for r in sessions.repos.values()) or "まだ設定されていない"
+    return (
+        "あなたは Wiki ダッシュボードの親セッションで、作業フォルダーは Wiki。"
+        "リポジトリでの作業を頼まれたら、自分では作業せず子セッションを作って任せる。"
+        f"子セッションは `{cli} new --repo <id> --title <作業名> [--related <Wiki のタスクのパス>] [--prompt <最初の指示>] [--agent claude|copilot]` で作る"
+        "（画面がその作業のタブに切り替わり、作業記録が始まり、子の AI が引き継ぎの内容で作業を始める）。"
+        f"作業先のリポジトリ: {repos}（`{cli} repos` でも確かめられる）。"
+        "子の作業が終わると報告が届くので、その内容を Wiki（今日の Daily の作業ログと関連タスク）に反映する。"
+    )
+
+
 REPO_EXCLUDES = (".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".next", ".cache")
 REPO_FILE_MAX = 1_000_000  # リポジトリのファイルを画面に出す上限（バイト）
 
@@ -231,15 +249,28 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
             if Path(p.command[0]).name == "claude" else p
             for p in profiles
         )
+    # 子セッション：AI は Wiki のターミナルと同じ定義（フックつき）を、作業フォルダーをリポジトリにして使う
+    sessions = SessionStore(state_dir / "sessions.json", config.repos, profiles)
+    # 親（Wiki）の Claude Code：引き継ぎと報告のファイルを読めるようにし、子セッションの作り方を教える
+    parent_guide = parent_prompt(config.port, sessions)
+    profiles = tuple(
+        dataclasses.replace(p, command=(*p.command, *dir_args(p.command, sessions.handoff_dir),
+                                        *(("--append-system-prompt", parent_guide) if Path(p.command[0]).name == "claude" else ())))
+        for p in profiles
+    )
     terms = TermManager(profiles)
     if config.copilot_hooks:
         copilot_hooks(config.port)
 
-    # 子セッション：AI は Wiki のターミナルと同じ定義（フックつき）を、作業フォルダーをリポジトリにして使う
-    sessions = SessionStore(state_dir / "sessions.json", config.repos, profiles)
+    def child_env(child) -> dict[str, str]:
+        return {**os.environ, "WIKIDASH_CHILD": child.id}
+
     for child in sessions.children:
+        if child.state != "active":
+            sessions.set_state(child, "active")
         if (p := sessions.profile(child)) is not None:
-            terms.add(p)
+            terms.add(p, child_env(child))
+    finishing: dict[str, asyncio.Task] = {}  # 報告を待っている子セッション（id → 時間切れの見張り）
     repo_stores: dict[str, WikiStore] = {}
 
     def repo_store(rid: str) -> WikiStore | None:
@@ -565,14 +596,90 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         if related is not None and (not isinstance(related, str) or not store.is_visible(related)):
             related = None
         try:
-            child = sessions.create(str(body.get("repo") or ""), str(body.get("agent") or ""), str(body.get("title") or ""), related)
+            child = sessions.create(str(body.get("repo") or ""), str(body.get("agent") or ""), str(body.get("title") or ""),
+                                    related, str(body.get("prompt") or ""))
         except ValueError as e:
             return err(400, str(e))
+
+        def handoff() -> str:
+            text = None
+            if child.related:
+                try:
+                    text = store.read(child.related).text
+                except (NotFound, PathError):
+                    pass
+            return sessions.write_handoff(child, text)
+
+        first = await asyncio.to_thread(handoff)
         p = sessions.profile(child)
         if p is not None:
-            terms.add(p)
-        broker.publish({"type": "sessions"})
+            terms.add(p, child_env(child), prompt_args(p.command, first))
+        broker.publish({"type": "sessions", "created": child.id})
         return JSON(sessions.describe() | {"created": child.id})
+
+    async def to_parent(text: str) -> bool:
+        """親（Wiki）の AI に伝える。動いていなければ、それを最初の指示にして起動する。"""
+        parent = terms.get("claude") or next((s for k, s in terms.sessions.items() if not k.startswith("s-")), None)
+        if parent is None or not parent.available():
+            return False
+        if parent.running:
+            parent.write(text)
+            await asyncio.sleep(0.6)  # 貼り付けとして読まれたあとで送る
+            parent.write("\r")
+        else:
+            parent.once_args = prompt_args(parent.profile.command, text)
+            parent.start()
+        return True
+
+    async def complete_child(cid: str) -> None:
+        """報告がそろった（か時間切れの）子セッションを閉じ、親に報告を渡す。"""
+        task = finishing.pop(cid, None)
+        if task and task is not asyncio.current_task():
+            task.cancel()
+        child = sessions.get(cid)
+        if child is None:
+            return
+        report = sessions.report_path(child)
+        has_report = report.is_file() and report.stat().st_size > 0
+        await terms.remove(child.term_id)
+        sessions.remove(cid)
+        done = child.outcome == "done"
+        repo = sessions.repos.get(child.repo)
+        block = child.title if done else f"{child.title}（中断）"
+        msg = (f"子セッションの作業「{child.title}」（リポジトリ {repo.name if repo else child.repo}）が{'完了' if done else '中断'}しました。"
+               + (f"報告は {report} にあります。読んでから、" if has_report else "報告は書かれませんでした。作業の内容が分かる範囲で、")
+               + f"今日の Daily（{daily_path(dt.date.today())}）の作業ログの「{block}」の時間ブロックの「進捗」と「残課題」を書いてください。"
+               + (f"関連するタスク {child.related} の{'状態を done にし、' if done else ''}メモに結果を1〜2行で足してください。" if child.related else "")
+               + "書いたら、何をしたかを短く教えてください。")
+        delivered = await to_parent(msg)
+        broker.publish({"type": "sessions"})
+        broker.publish({"type": "child-done", "id": cid, "title": child.title, "outcome": child.outcome,
+                        "report": has_report, "delivered": delivered})
+
+    async def session_finish(request: Request) -> Response:
+        """この作業を閉じる：outcome = done（完了）/ paused（中断）。AI に報告を書かせ、書けたら親に渡す。"""
+        child = sessions.get(request.path_params["id"])
+        if child is None:
+            return err(404, "not_found")
+        body = orjson.loads(await request.body() or b"{}")
+        outcome = "paused" if body.get("outcome") == "paused" else "done"
+        sessions.set_state(child, "reporting", outcome)
+        s = terms.get(child.term_id)
+        if s is None or not s.running:
+            await complete_child(child.id)
+            return JSON(sessions.describe())
+        sessions.report_path(child).unlink(missing_ok=True)
+        s.write(sessions.report_request(child))
+        await asyncio.sleep(0.6)
+        s.write("\r")
+
+        async def timeout() -> None:
+            await asyncio.sleep(REPORT_WAIT)
+            await complete_child(child.id)
+
+        finishing[child.id] = asyncio.create_task(timeout())
+        broker.publish({"type": "sessions"})
+        return JSON(sessions.describe())
 
     async def session_delete(request: Request) -> Response:
         child = sessions.remove(request.path_params["id"])
@@ -674,9 +781,12 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
             body = orjson.loads(await request.body())
         except orjson.JSONDecodeError:
             return err(400, "bad_body")
+        event, sid = body.get("hook_event_name"), str(body.get("session_id") or "")
+        child = sessions.get(str(body.get("child") or ""))
+        if child is not None and child.state == "reporting" and event == "Stop" and sessions.report_path(child).is_file():
+            asyncio.create_task(complete_child(child.id))  # 報告が書けたので親に渡す
         if not git.exists:
             return JSON({"ok": False})
-        event, sid = body.get("hook_event_name"), str(body.get("session_id") or "")
         if not in_wiki(body.get("cwd")):  # リポジトリで動く子セッションは Wiki を書かないので、記録しない
             return JSON({"ok": True, "skipped": "outside_wiki"})
 
@@ -767,6 +877,7 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         Route("/api/sessions", session_list, methods=["GET"]),
         Route("/api/sessions", session_create, methods=["POST"]),
         Route("/api/sessions/{id}", session_delete, methods=["DELETE"]),
+        Route("/api/sessions/{id}/finish", session_finish, methods=["POST"]),
         Route("/api/repo/tree", repo_tree, methods=["GET"]),
         Route("/api/repo/file", repo_file, methods=["GET"]),
         Route("/api/review/revert", review_revert, methods=["POST"]),

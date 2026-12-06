@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { api, baseName, diffTab, parseDiffTab, type DiffSpec, type MirrorStatus } from "./api";
 import { DiffView, diffLabel } from "./components/DiffView";
 import { GitPanel, type GitView } from "./components/GitPanel";
@@ -14,6 +14,7 @@ import { StatusBar } from "./components/StatusBar";
 import { TERM_FOCUS, TerminalPanel } from "./components/TerminalPanel";
 import { ChildHome, NewSession, RepoExplorer, RepoView } from "./components/Sessions";
 import { refreshSessions, setSessions, useSessions } from "./sessions";
+import { startWork, stopWork } from "./recordWork";
 import { sessionApi, type Child } from "./api";
 
 const HOME = "home";
@@ -66,6 +67,34 @@ export function App() {
   const [unsaved, setUnsaved] = useState(drafts.all().length);
   const [prefill, setPrefill] = useState<{ title: string; related: string; at: number } | null>(null);
   const sessions = useSessions();
+  const [notice, setNotice] = useState<{ text: string; warn?: boolean } | null>(null);
+  const begun = useRef(new Set<string>());
+
+  /** 子セッションができたら：そのタブに切り替えてターミナルを開き、作業記録を始める（画面から作っても親の AI が作っても1回だけ） */
+  const begin = (c: Child) => {
+    if (begun.current.has(c.id)) return;
+    begun.current.add(c.id);
+    setLayout((l) => ({ ...l, current: c.id, term: true, views: { ...l.views, [c.id]: l.views[c.id] ?? emptyView(c.id) } }));
+    setPrefill({ title: c.title, related: c.related ?? "", at: Date.now() });
+    setTimeout(() => window.dispatchEvent(new Event(TERM_FOCUS)), 80);
+    startWork(c.title, c.related ?? null).catch(() => setNotice({ text: `「${c.title}」の作業記録を始められませんでした。右の「今日の時間」から始めてください。`, warn: true }));
+  };
+
+  /** 子セッションが閉じたら：Wiki に戻り、報告を受け取った親の AI のターミナルを開く */
+  const childDone = (ev: { id: string; title: string; outcome: "done" | "paused"; report: boolean; delivered: boolean }) => {
+    setLayout((l) => {
+      const views = { ...l.views };
+      delete views[ev.id];
+      const w = views[WIKI] ?? emptyView(WIKI);
+      views[WIKI] = { ...w, termTab: "claude" };
+      return { ...l, current: WIKI, term: true, views };
+    });
+    setTimeout(() => window.dispatchEvent(new Event(TERM_FOCUS)), 80);
+    const what = ev.outcome === "paused" ? "中断" : "完了";
+    if (!ev.delivered) setNotice({ text: `「${ev.title}」を${what}にしました。親の Claude に報告を渡せませんでした（Wiki のターミナルを確かめてください）。`, warn: true });
+    else if (!ev.report) setNotice({ text: `「${ev.title}」を${what}にしました。子の AI から報告が来なかったため、そのことを親の Claude に伝えました（下のターミナル）。`, warn: true });
+    else setNotice({ text: `「${ev.title}」を${what}にしました。報告を親の Claude に渡しました（下のターミナル）。親の Claude が作業記録の進捗・残課題と関連のタスクを書き込みます（タスクの変更は「確認」に並びます）。` });
+  };
 
   useEffect(() => {
     try {
@@ -92,6 +121,15 @@ export function App() {
     const off = events.on((ev) => {
       if (ev.type === "mirror") setMirror((m) => ({ ...m, target: m?.target ?? null, lastSync: ev.conflicts.length ? m?.lastSync : ev.at, pending: false, conflicts: ev.conflicts }));
       if (ev.type === "files") setMirror((m) => (m?.target ? { ...m, pending: true } : m));
+      if (ev.type === "sessions" && ev.created) {
+        const id = ev.created;
+        sessionApi.list().then((info) => {
+          setSessions(info);
+          const c = info.children.find((x) => x.id === id);
+          if (c) begin(c);
+        });
+      }
+      if (ev.type === "child-done") childDone(ev);
     });
     return () => {
       offState();
@@ -198,18 +236,14 @@ export function App() {
 
   const created = (c: Child) => {
     refreshSessions();
-    setLayout((l) => ({ ...l, current: c.id, term: true, views: { ...l.views, [c.id]: emptyView(c.id) } }));
-    setPrefill({ title: c.title, related: c.related ?? "", at: Date.now() });
+    begin(c);
   };
-  const endChild = (c: Child) =>
-    sessionApi.remove(c.id).then((info) => {
-      setSessions(info);
-      setLayout((l) => {
-        const views = { ...l.views };
-        delete views[c.id];
-        return { ...l, current: WIKI, views };
-      });
-    });
+  /** 「この作業を閉じる」：作業記録を終え（中断なら「（中断）」）、子の AI に報告を書かせて親に渡す */
+  const finishChild = (c: Child, outcome: "done" | "paused") =>
+    stopWork(c.title, { pause: outcome === "paused" })
+      .catch(() => false)
+      .then(() => sessionApi.finish(c.id, outcome))
+      .then(setSessions);
 
   const tabLabel = (t: string) => {
     if (!isWiki) return baseName(t);
@@ -229,8 +263,7 @@ export function App() {
           info={sessions}
           onWiki={openFile}
           onTerminal={openTerm}
-          onRecord={() => (setLayout((l) => ({ ...l, right: true })), setPrefill({ title: child.title, related: child.related ?? "", at: Date.now() }))}
-          onEnd={() => endChild(child)}
+          onFinish={(o) => finishChild(child, o)}
         />
       );
     }
@@ -305,6 +338,14 @@ export function App() {
                 </span>
               ))}
             </nav>
+          )}
+          {notice && (
+            <div class={`app-notice${notice.warn ? " warn" : ""}`}>
+              <span class="fill">{notice.text}</span>
+              <button class="link" onClick={() => setNotice(null)} title="閉じる">
+                ×
+              </button>
+            </div>
           )}
           <main class="main">{main()}</main>
           {(layout.term || termMounted) && (

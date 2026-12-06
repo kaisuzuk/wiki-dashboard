@@ -5,6 +5,7 @@
 """
 
 import json
+import os
 import sys
 import urllib.request
 
@@ -15,6 +16,7 @@ def main() -> None:
         data = json.loads(sys.stdin.read() or "{}")
         body = {k: data.get(k) for k in ("hook_event_name", "session_id", "prompt", "cwd")}
         body["agent"] = sys.argv[2] if len(sys.argv) > 2 else "claude"
+        body["child"] = os.environ.get("WIKIDASH_CHILD")  # ダッシュボードの子セッションなら、その id
         req = urllib.request.Request(
             f"http://127.0.0.1:{port}/api/claude/hook",
             data=json.dumps(body).encode(),

@@ -38,6 +38,7 @@ class Session:
         self.exit_code: int | None = None
         self.error: str | None = None
         self.size = (120, 30)
+        self.once_args: tuple[str, ...] = ()  # 次の起動のときだけコマンドの後ろに足す引数（最初の指示など）
 
     # --- 状態 ---
     @property
@@ -82,7 +83,8 @@ class Session:
             exe = shutil.which(self.profile.command[0])
             if exe is None:
                 raise FileNotFoundError(self.profile.command[0])
-            self.proc = PtyProcess.spawn([exe, *self.profile.command[1:]], cwd=str(cwd) if cwd else None,
+            args, self.once_args = [exe, *self.profile.command[1:], *self.once_args], ()
+            self.proc = PtyProcess.spawn(args, cwd=str(cwd) if cwd else None,
                                          env=env, dimensions=(self.size[1], self.size[0]))
         except (OSError, FileNotFoundError) as e:
             self.proc = None
@@ -192,11 +194,12 @@ class TermManager:
     def get(self, sid: str) -> Session | None:
         return self.sessions.get(sid)
 
-    def add(self, profile: TermProfile, env: dict[str, str] | None = None) -> Session:
-        """子セッションのターミナルを足す（起動はタブを開いたとき）。"""
+    def add(self, profile: TermProfile, env: dict[str, str] | None = None, once_args: tuple[str, ...] = ()) -> Session:
+        """子セッションのターミナルを足す（起動はタブを開いたとき）。once_args は最初の起動のときだけ足す。"""
         s = self.sessions.get(profile.id)
         if s is None:
             s = self.sessions[profile.id] = Session(profile, env)
+            s.once_args = once_args
         return s
 
     async def remove(self, sid: str) -> None:

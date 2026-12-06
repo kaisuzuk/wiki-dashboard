@@ -483,3 +483,11 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .g-agent { color: var(--sub); flex: none; }
 .sess-msg { margin: 10px 0 0; font-size: 13px; color: var(--accent); }
 .sess-msg.warn { color: var(--warn); }
+.sess-field.top { align-items: start; }
+.sess-field textarea { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: #fff; resize: vertical; }
+.sess-prompt { white-space: pre-wrap; color: var(--sub); }
+.sess-choose { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--sub); }
+.sess-reporting { display: flex; flex-direction: column; gap: 4px; margin-top: 14px; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 8px; background: #f3f6ff; font-size: 13px; }
+.sess-reporting b { color: var(--accent); }
+.app-notice { display: flex; align-items: center; gap: 10px; padding: 6px 14px; background: #f3f6ff; border-bottom: 1px solid var(--accent-soft); font-size: 13px; color: var(--ink); flex: none; }
+.app-notice.warn { background: #fff7f0; border-color: var(--warn-soft); }

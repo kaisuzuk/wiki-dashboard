@@ -19,7 +19,10 @@ def repo(tmp_path):
 
 
 @pytest.fixture
-def make(wiki, repo, tmp_path):
+def make(wiki, repo, tmp_path, monkeypatch):
+    from wikidash.term.session import Session
+    monkeypatch.setattr(Session, "available", lambda self: False)  # 本物の claude・copilot は起動しない
+
     def mk():
         cfg = Config(wiki_root=wiki, port=8765, repos=(Repo("sample", "サンプル", repo),))
         return TestClient(create_app(cfg, state_dir=tmp_path / "state"), base_url="http://localhost:8765")
@@ -105,3 +108,46 @@ def test_copilot_turn_is_labeled(make, wiki):
         hook("Stop")
         assert c.get("/api/git/claude").json()["turns"][0]["agent"] == "copilot"
         assert "3_tasks/性能測定.md" in {r["path"] for r in c.get("/api/git").json()["review"]}
+
+
+def test_handoff_and_first_prompt(make, wiki):
+    with make() as c:
+        r = c.post("/api/sessions", json={"repo": "sample", "agent": "claude", "title": "完了番号のずれを直す",
+                                          "related": "3_tasks/性能測定.md", "prompt": "テストが通るように直す"}, headers=W).json()
+        child = r["children"][0]
+        store = c.app.state.sessions
+        text = store.handoff_path(store.get(child["id"])).read_text(encoding="utf-8")
+        assert "完了番号のずれを直す" in text and "テストが通るように直す" in text and "# 性能測定" in text and "Wiki は編集しない" in text
+        term = c.app.state.terms.get(child["term"])
+        assert term.once_args == (text,)  # 最初の起動のときだけ、引き継ぎの本文を最初の指示として渡す
+        assert "--add-dir" in term.profile.command and term.env["WIKIDASH_CHILD"] == child["id"]
+        # 親（Wiki）の Claude には子の作り方を教える
+        parent = c.app.state.terms.get("claude").profile.command
+        assert "--append-system-prompt" in parent and "ai_cli.py" in parent[parent.index("--append-system-prompt") + 1]
+
+
+def test_finish_without_running_ai_closes_at_once(make):
+    with make() as c:
+        cid = c.post("/api/sessions", json={"repo": "sample", "agent": "copilot", "title": "x"}, headers=W).json()["created"]
+        r = c.post(f"/api/sessions/{cid}/finish", json={"outcome": "paused"}, headers=W)
+        assert r.status_code == 200 and r.json()["children"] == []
+
+
+def test_report_hook_completes_child(make):
+    with make() as c:
+        cid = c.post("/api/sessions", json={"repo": "sample", "agent": "claude", "title": "x"}, headers=W).json()["created"]
+        store = c.app.state.sessions
+        child = store.get(cid)
+        store.set_state(child, "reporting", "done")
+        hook = lambda: c.post("/api/claude/hook", json={"hook_event_name": "Stop", "session_id": "k", "child": cid, "cwd": "/tmp"}, headers=W)
+        hook()  # 報告がまだなければ待つ
+        assert store.get(cid) is not None
+        store.report_path(child).parent.mkdir(parents=True, exist_ok=True)
+        store.report_path(child).write_text("## 結果\n\n直した\n", encoding="utf-8")
+        hook()
+        for _ in range(20):
+            if store.get(cid) is None:
+                break
+            import time
+            time.sleep(0.05)
+        assert store.get(cid) is None

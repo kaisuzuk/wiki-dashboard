@@ -13,6 +13,7 @@ export function NewSession({ info, onCreated, related: initial }: { info: Sessio
   const [repo, setRepo] = useState("");
   const [agent, setAgent] = useState("");
   const [related, setRelated] = useState(initial ?? "");
+  const [prompt, setPrompt] = useState("");
   const [options, setOptions] = useState<{ path: string; label: string }[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,7 +28,7 @@ export function NewSession({ info, onCreated, related: initial }: { info: Sessio
     setBusy(true);
     setError(null);
     try {
-      const r = await sessionApi.create({ repo, agent, title: title.trim(), related: related || null });
+      const r = await sessionApi.create({ repo, agent, title: title.trim(), related: related || null, prompt });
       const c = r.children.find((x) => x.id === r.created);
       if (c) onCreated(c);
     } catch (e) {
@@ -40,7 +41,9 @@ export function NewSession({ info, onCreated, related: initial }: { info: Sessio
   return (
     <div class="sess-page">
       <h1 class="sess-h">新しい作業</h1>
-      <p class="sess-lead">リポジトリで AI と1つの作業をする場所を作ります。作ると上にタブができ、エクスプローラー・ターミナル・作業記録がその作業に切り替わります。</p>
+      <p class="sess-lead">
+        リポジトリで AI と1つの作業をする場所を作ります。「作って始める」で作業記録が始まり、AI はここに入れた内容（関連するタスクのノートも含めて）を最初の指示として作業を始めます。
+      </p>
       {info.repos.length === 0 ? (
         <div class="sess-empty">
           <p>リポジトリがまだ設定されていません。設定ファイル（~/.config/wikidash/config.toml）に書いて、サーバーを起動し直してください。</p>
@@ -89,6 +92,10 @@ export function NewSession({ info, onCreated, related: initial }: { info: Sessio
               ))}
             </select>
           </label>
+          <label class="sess-field top">
+            <span>指示</span>
+            <textarea rows={4} value={prompt} placeholder="AI に最初に伝えること（任意）。例：python3 -m unittest で失敗するテストを直して" onInput={(e) => setPrompt(e.currentTarget.value)} />
+          </label>
           <div class="sess-actions">
             <button class="btn pri" disabled={busy || !repo || !agent} onClick={create}>
               作って始める
@@ -102,10 +109,10 @@ export function NewSession({ info, onCreated, related: initial }: { info: Sessio
 }
 
 /** 子セッションの概要（タブを何も開いていないとき） */
-export function ChildHome({ child, info, onWiki, onTerminal, onRecord, onEnd }: {
-  child: Child; info: SessionsInfo | null; onWiki: (path: string) => void; onTerminal: () => void; onRecord: () => void; onEnd: () => Promise<unknown>;
+export function ChildHome({ child, info, onWiki, onTerminal, onFinish }: {
+  child: Child; info: SessionsInfo | null; onWiki: (path: string) => void; onTerminal: () => void; onFinish: (outcome: "done" | "paused") => Promise<unknown>;
 }) {
-  const [armed, setArmed] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; warn?: boolean } | null>(null);
   useEffect(() => {
@@ -113,25 +120,20 @@ export function ChildHome({ child, info, onWiki, onTerminal, onRecord, onEnd }: 
     const t = setTimeout(() => setMsg(null), 5000);
     return () => clearTimeout(t);
   }, [msg]);
-  const end = async () => {
-    if (!armed) return setArmed(true);
-    setArmed(false);
+  const reporting = child.state === "reporting";
+  const finish = async (outcome: "done" | "paused") => {
+    setChoosing(false);
     setBusy(true);
-    setMsg({ text: "AI を終了しています…" });
     try {
-      await onEnd();
+      await onFinish(outcome);
     } catch (e) {
       setMsg({ text: `閉じられませんでした（${(e as Error).message}）。もう一度押してください`, warn: true });
     } finally {
       setBusy(false);
     }
   };
-  useEffect(() => {
-    if (!armed) return;
-    const t = setTimeout(() => setArmed(false), 4000);
-    return () => clearTimeout(t);
-  }, [armed]);
   const repo = repoOf(info, child.repo);
+  const agent = agentName(info, child.agent);
   return (
     <div class="sess-page">
       <h1 class="sess-h">{child.title}</h1>
@@ -141,7 +143,7 @@ export function ChildHome({ child, info, onWiki, onTerminal, onRecord, onEnd }: 
           {repo?.name ?? child.repo} <code>{repo?.path}</code>
         </dd>
         <dt>AI</dt>
-        <dd>{agentName(info, child.agent)}</dd>
+        <dd>{agent}</dd>
         <dt>関連</dt>
         <dd>
           {child.related ? (
@@ -152,21 +154,46 @@ export function ChildHome({ child, info, onWiki, onTerminal, onRecord, onEnd }: 
             "なし"
           )}
         </dd>
+        {child.prompt && (
+          <>
+            <dt>指示</dt>
+            <dd class="sess-prompt">{child.prompt}</dd>
+          </>
+        )}
         <dt>作成</dt>
         <dd>{new Date(child.created * 1000).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</dd>
       </dl>
-      <div class="sess-actions">
-        <button class="btn pri" onClick={() => (onTerminal(), setMsg({ text: "下のターミナルに入力できます" }))}>
-          {agentName(info, child.agent)} と話す
-        </button>
-        <button class="btn" onClick={() => (onRecord(), setMsg({ text: "右の「今日の時間」に作業名と関連を入れました。「開始」で記録が始まります" }))}>
-          作業記録に入れる
-        </button>
-        <span class="fill" />
-        <button class={`btn danger${armed ? " armed" : ""}`} disabled={busy} onClick={end} title="AI を終了して、このタブを閉じます">
-          {armed ? "もう一度押すと閉じます" : "この作業を閉じる"}
-        </button>
-      </div>
+      {reporting ? (
+        <div class="sess-reporting">
+          <b>{child.outcome === "paused" ? "中断" : "完了"}の報告を待っています</b>
+          <span>{agent} が報告を書いています（下のターミナル）。書けたら親の Claude に渡し、Wiki に反映させて、このタブを閉じます。</span>
+        </div>
+      ) : (
+        <div class="sess-actions">
+          <button class="btn pri" onClick={() => (onTerminal(), setMsg({ text: "下のターミナルに入力できます" }))}>
+            {agent} と話す
+          </button>
+          <span class="fill" />
+          {choosing ? (
+            <span class="sess-choose">
+              <span>どちらで閉じますか</span>
+              <button class="btn pri" disabled={busy} onClick={() => finish("done")} title="作業記録を終え、AI に報告を書かせて親に渡します">
+                完了
+              </button>
+              <button class="btn" disabled={busy} onClick={() => finish("paused")} title="作業記録を「（中断）」で終え、AI に途中までの報告を書かせて親に渡します">
+                中断
+              </button>
+              <button class="link-btn" onClick={() => setChoosing(false)}>
+                やめる
+              </button>
+            </span>
+          ) : (
+            <button class="btn danger" disabled={busy} onClick={() => setChoosing(true)}>
+              この作業を閉じる
+            </button>
+          )}
+        </div>
+      )}
       {msg && <p class={`sess-msg${msg.warn ? " warn" : ""}`}>{msg.text}</p>}
       <p class="sess-note">左のエクスプローラーでリポジトリのファイルを読めます（書き換えは AI かエディターで行います）。</p>
     </div>
