@@ -275,3 +275,30 @@ def test_report_is_submitted_to_parent(make, monkeypatch, wiki):
         to_parent = [t for sid, t in sent if sid == "claude"]
         assert "## 結果\n直した" in to_parent[0] and to_parent[0].startswith("\x1b[200~")
         assert to_parent.count("\r") == 1  # 親が受け取ったら押し直さない
+
+
+def test_ai_status_from_hooks(make, wiki):
+    """フックから AI の作業状況（応答中・今していること・ToDo・許可待ち・入力待ち）を持つ"""
+    with make() as c:
+        cid = c.post("/api/sessions", json={"repo": "sample", "agent": "claude", "title": "x"}, headers=W).json()["created"]
+        h = lambda path, **b: c.post(path, json={"session_id": "s", "child": cid, "cwd": "/tmp", **b}, headers=W)
+        h("/api/claude/hook", hook_event_name="UserPromptSubmit", prompt="テストを直して")
+        h("/api/ai/hook", hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": "python3 -m unittest", "description": "テストを実行"})
+        h("/api/ai/hook", hook_event_name="PostToolUse", tool_name="TodoWrite", tool_input={"todos": [
+            {"content": "原因を調べる", "activeForm": "原因を調べています", "status": "completed"},
+            {"content": "直す", "activeForm": "直しています", "status": "in_progress"}]})
+        it = next(i for i in c.get("/api/ai").json()["items"] if i["session"] == cid)
+        assert it["prompt"] == "テストを直して" and it["tool"] == "コマンド：テストを実行"
+        assert [t["status"] for t in it["todos"]] == ["completed", "in_progress"]
+        assert it["state"] == "stopped"  # テストでは AI のプロセスを起動しない
+        h("/api/ai/hook", hook_event_name="Notification", message="Claude needs your permission to use Bash")
+        h("/api/claude/hook", hook_event_name="Stop")
+        from wikidash.ai_status import AiStatus
+        a = AiStatus()
+        a.update("t", {"hook_event_name": "UserPromptSubmit", "prompt": "p"})
+        assert a.update("t", {"hook_event_name": "Notification", "message": "許可"})["state"] == "waiting"
+        assert a.update("t", {"hook_event_name": "Stop"})["state"] == "idle"
+        assert a.update("t", {"hook_event_name": "Notification", "message": "入力待ち"}) is None
+        a.update("t", {"hook_event_name": "PostToolUse", "tool_name": "TaskCreate", "tool_input": {"subject": "調べる"}, "task_id": "1"})
+        a.update("t", {"hook_event_name": "PostToolUse", "tool_name": "TaskUpdate", "tool_input": {"taskId": "1", "status": "completed"}})
+        assert a.get("t")["todos"] == [{"id": "1", "content": "調べる", "active": "", "status": "completed"}]

@@ -34,6 +34,7 @@ from .home import collect as collect_home
 from .indexes import regenerate as regenerate_indexes
 from .review import Review
 from . import repo_git
+from .ai_status import AiStatus
 from .sessions import SessionStore, prompt_args
 from .wiki.git import GitError, WikiGit
 from .term import TermManager
@@ -138,9 +139,13 @@ def claude_settings(state_dir: Path, port: int) -> Path:
     hook = Path(__file__).with_name("claude_hook.py")
     command = f"{shlex.quote(sys.executable)} {shlex.quote(str(hook))} {port}"
     entry = [{"hooks": [{"type": "command", "command": command, "timeout": 30}]}]
+    quick = lambda matcher: [{"matcher": matcher, "hooks": [{"type": "command", "command": command, "timeout": 5}]}]  # noqa: E731
     path = state_dir / "claude-settings.json"
     state_dir.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(orjson.dumps({"hooks": {"UserPromptSubmit": entry, "Stop": entry}}, option=orjson.OPT_INDENT_2))
+    hooks = {"UserPromptSubmit": entry, "Stop": entry,
+             # 作業状況（今していること・ToDo・許可待ち）
+             "PreToolUse": quick("*"), "PostToolUse": quick("TodoWrite|TaskCreate|TaskUpdate"), "Notification": quick("")}
+    path.write_bytes(orjson.dumps({"hooks": hooks}, option=orjson.OPT_INDENT_2))
     return path
 
 
@@ -240,6 +245,7 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
     if git.exists:
         git.init()  # 除外の設定をそろえる
     claude_turns: dict[str, dict] = {}  # 応答中の Claude Code（session_id → 始まりの tree）
+    ai = AiStatus()  # AI の作業状況（ターミナルごと）
     parent_prompted = asyncio.Event()  # 親（Wiki）の AI が指示を受け取ったとき
     child_turns: dict[str, dict] = {}  # 応答中の子セッションの AI（子の id → 始まりの tree）
     turns_dir = state_dir / "repo-turns"  # 子セッションの AI の応答ごとの変更（<子の id>.jsonl）
@@ -943,6 +949,63 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         broker.publish({"type": "git", "what": "review"})
         return JSON(res)
 
+    def ai_term(child, body: dict) -> str | None:
+        """フックを送ってきた AI のターミナル"""
+        if child is not None:
+            return child.term_id
+        if not in_wiki(body.get("cwd")):
+            return None
+        agent = "copilot" if body.get("agent") == "copilot" else "claude"
+        return agent if terms.get(agent) else next((k for k in terms.sessions if not k.startswith("s-")), None)
+
+    def ai_update(child, body: dict) -> None:
+        term = ai_term(child, body)
+        if term is None:
+            return
+        prev = (ai.get(term) or {}).get("state")
+        it = ai.update(term, body)
+        if it is not None:
+            broker.publish({"type": "ai", "term": term, "state": it["state"], "prev": prev, "notice": it["notice"]})
+
+    def ai_list() -> list[dict]:
+        out = []
+        for tid, t in terms.sessions.items():
+            child = next((c for c in sessions.children if c.term_id == tid), None)
+            if tid.startswith("s-") and child is None:
+                continue
+            st = ai.get(tid) or {}
+            out.append({"term": tid, "session": child.id if child else "wiki", "title": child.title if child else "Wiki",
+                        "agent": t.profile.name, "related": child.related if child else None, "running": t.running,
+                        "state": st.get("state", "idle") if t.running else "stopped", "since": st.get("since"), "prompt": st.get("prompt", ""),
+                        "tool": st.get("tool", ""), "notice": st.get("notice", ""), "todos": st.get("todos", []), "finished": st.get("finished")})
+        return out
+
+    async def ai_hook(request: Request) -> Response:
+        """作業状況だけを受け取るフック（PreToolUse・PostToolUse・Notification）"""
+        try:
+            body = orjson.loads(await request.body())
+        except orjson.JSONDecodeError:
+            return err(400, "bad_body")
+        ai_update(sessions.get(str(body.get("child") or "")), body)
+        return JSON({"ok": True})
+
+    async def ai_status(_: Request) -> Response:
+        return JSON({"items": ai_list()})
+
+    async def ai_ask(request: Request) -> Response:
+        """作業中の AI に話しかける（F-17）。応答中なら、AI はいまの作業のあとに読む。"""
+        s = terms.get(request.path_params["term"])
+        if s is None or not s.running:
+            return err(404, "not_running")
+        body = orjson.loads(await request.body() or b"{}")
+        text = " ".join(str(body.get("text") or "").split())[:1000]
+        if not text:
+            return err(400, "empty")
+        await s.send(text)
+        await asyncio.sleep(0.3)
+        s.write("\r")
+        return JSON({"ok": True})
+
     async def claude_hook(request: Request) -> Response:
         """Claude Code の応答の始まり（UserPromptSubmit）と終わり（Stop）。間に変わったファイルを1件の記録にする。"""
         try:
@@ -951,6 +1014,7 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
             return err(400, "bad_body")
         event, sid = body.get("hook_event_name"), str(body.get("session_id") or "")
         child = sessions.get(str(body.get("child") or ""))
+        ai_update(child, body)
         if child is None and event == "UserPromptSubmit" and in_wiki(body.get("cwd")):
             parent_prompted.set()  # 親の AI が指示を受け取った（報告の Enter が届いた）
         if child is not None:
@@ -1063,6 +1127,9 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         Route("/api/repo/changes", repo_changes, methods=["GET"]),
         Route("/api/repo/diff", repo_diff, methods=["GET"]),
         Route("/api/repo/turns", repo_turns, methods=["GET"]),
+        Route("/api/ai", ai_status, methods=["GET"]),
+        Route("/api/ai/hook", ai_hook, methods=["POST"]),
+        Route("/api/ai/{term}/ask", ai_ask, methods=["POST"]),
         Route("/api/repo/log", repo_log, methods=["GET"]),
         Route("/api/repo/history", repo_history, methods=["GET"]),
         Route("/api/review/revert", review_revert, methods=["POST"]),

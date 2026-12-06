@@ -6,6 +6,7 @@
 
 import json
 import os
+import re
 import sys
 import urllib.request
 
@@ -54,17 +55,42 @@ def last_message(data: dict) -> str:
     return text[:MESSAGE_MAX] if isinstance(text, str) else ""
 
 
+TOOL_KEYS = ("description", "file_path", "notebook_path", "pattern", "url", "query", "subject", "activeForm", "taskId", "id", "status", "todos")
+
+
+def tool(data: dict) -> dict:
+    """作業状況に要るところだけを送る（コマンドは先頭だけ。ファイルの中身は送らない）。"""
+    inp = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
+    out = {k: inp[k] for k in TOOL_KEYS if k in inp}
+    if isinstance(inp.get("command"), str):
+        out["command"] = inp["command"][:120]
+    res = data.get("tool_response")
+    task_id = None
+    if isinstance(res, dict):
+        task = res.get("task") if isinstance(res.get("task"), dict) else res
+        task_id = task.get("id") or task.get("taskId")
+    if task_id is None and res is not None:
+        m = re.search(r"#(\d+)", json.dumps(res, ensure_ascii=False))
+        task_id = m.group(1) if m else None
+    return {"tool_name": data.get("tool_name"), "tool_input": out, "task_id": task_id, "message": data.get("message")}
+
+
 def main() -> None:
     try:
         port = int(sys.argv[1])
         data = json.loads(sys.stdin.read() or "{}")
+        event = data.get("hook_event_name")
         body = {k: data.get(k) for k in ("hook_event_name", "session_id", "prompt", "cwd")}
         body["agent"] = sys.argv[2] if len(sys.argv) > 2 else "claude"
         body["child"] = os.environ.get("WIKIDASH_CHILD")  # ダッシュボードの子セッションなら、その id
-        if body["child"] and data.get("hook_event_name") == "Stop":
+        if body["child"] and event == "Stop":
             body["message"] = last_message(data)  # 子の報告は最後の応答として受け取る
+        path = "/api/claude/hook"
+        if event in ("PreToolUse", "PostToolUse", "Notification"):  # 作業状況だけ（Wiki の記録はしない）
+            path = "/api/ai/hook"
+            body.update(tool(data))
         req = urllib.request.Request(
-            f"http://127.0.0.1:{port}/api/claude/hook",
+            f"http://127.0.0.1:{port}{path}",
             data=json.dumps(body).encode(),
             headers={"content-type": "application/json", "x-wikidash": "1"},
             method="POST",

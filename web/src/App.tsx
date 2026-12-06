@@ -16,6 +16,9 @@ import { ChildHome, NewSession, RepoExplorer, RepoView } from "./components/Sess
 import { RepoGitPanel, useRepoChanges } from "./components/RepoPanels";
 import { refreshSessions, setSessions, useSessions } from "./sessions";
 import { startWork, stopWork } from "./recordWork";
+import { AiPanel } from "./components/AiPanel";
+import { STATE_LABEL, useAi } from "./ai";
+import type { AiState } from "./api";
 import { sessionApi, type Child } from "./api";
 
 const HOME = "home";
@@ -36,6 +39,8 @@ type View = {
 
 type Layout = {
   right: boolean;
+  /** 右の「AI の作業」パネル */
+  ai?: boolean;
   term?: boolean;
   termH?: number;
   /** 今のセッション：wiki・new・子セッションの id */
@@ -68,8 +73,18 @@ export function App() {
   const [unsaved, setUnsaved] = useState(drafts.all().length);
   const [prefill, setPrefill] = useState<{ title: string; related: string; at: number } | null>(null);
   const sessions = useSessions();
+  const aiItems = useAi();
+  const aiOf = (session: string): AiState | null => {
+    const xs = aiItems.filter((i) => i.session === session).map((i) => i.state);
+    return xs.includes("waiting") ? "waiting" : xs.includes("running") ? "running" : xs.includes("idle") ? "idle" : null;
+  };
+  const aiBusy = aiItems.filter((i) => i.state === "running" || i.state === "waiting");
   const [notice, setNotice] = useState<{ text: string; warn?: boolean } | null>(null);
   const begun = useRef(new Set<string>());
+  const aiItemsRef = useRef(aiItems);
+  aiItemsRef.current = aiItems;
+  const currentRef = useRef(layout.current ?? WIKI);
+  currentRef.current = layout.current ?? WIKI;
 
   /** 子セッションができたら：そのタブに切り替えてターミナルを開き、作業記録を始める（画面から作っても親の AI が作っても1回だけ） */
   const begin = (c: Child) => {
@@ -79,6 +94,21 @@ export function App() {
     setPrefill({ title: c.title, related: c.related ?? "", at: Date.now() });
     setTimeout(() => window.dispatchEvent(new Event(TERM_FOCUS)), 80);
     startWork(c.title, c.related ?? null).catch(() => setNotice({ text: `「${c.title}」の作業記録を始められませんでした。右の「今日の時間」から始めてください。`, warn: true }));
+  };
+
+  /** AI の応答が終わった・許可を待っているとき、ブラウザの通知で知らせる（画面を見ていないときと、別のセッションを見ているとき） */
+  const notifyAi = (term: string, state: AiState, notice: string) => {
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    const it = aiItemsRef.current.find((i) => i.term === term);
+    const viewing = it && document.visibilityState === "visible" && (it.session === "wiki" ? currentRef.current === WIKI : currentRef.current === it.session);
+    if (viewing) return;
+    const title = it ? `「${it.title}」の ${it.agent}` : "AI";
+    const n = new Notification(state === "waiting" ? `${title}が許可を待っています` : `${title}が応答を終えました`, { body: notice || it?.prompt || "", tag: term });
+    n.onclick = () => {
+      window.focus();
+      if (it) openAiSession(it.session, it.term);
+      n.close();
+    };
   };
 
   /** 子セッションが閉じたら：Wiki に戻り、報告を受け取った親の AI のターミナルを開く */
@@ -133,6 +163,7 @@ export function App() {
       // 子の作業を終えるとき（画面の「この作業を閉じる」でも、子の AI が自分で終えるときでも）、作業記録を終える
       if (ev.type === "child-finish") stopWork(ev.title, { pause: ev.outcome === "paused" }).catch(() => undefined);
       if (ev.type === "child-done") childDone(ev);
+      if (ev.type === "ai" && ev.prev === "running" && (ev.state === "idle" || ev.state === "waiting")) notifyAi(ev.term, ev.state, ev.notice);
     });
     return () => {
       offState();
@@ -230,6 +261,16 @@ export function App() {
   };
 
   const toggleRight = () => setLayout((l) => ({ ...l, right: !l.right }));
+  const toggleAi = () => setLayout((l) => ({ ...l, ai: !l.ai }));
+  /** AI の作業パネルから：そのセッションに切り替えて、その AI のターミナルを開く */
+  const openAiSession = (session: string, term: string) => {
+    setLayout((l) => {
+      const id = session === "wiki" ? WIKI : session;
+      const v = l.views[id] ?? emptyView(id);
+      return { ...l, current: id, term: true, views: { ...l.views, [id]: id === WIKI ? { ...v, termTab: term } : v } };
+    });
+    setTimeout(() => window.dispatchEvent(new Event(TERM_FOCUS)), 80);
+  };
   const toggleTerm = () => setLayout((l) => ({ ...l, term: !l.term }));
   const openTerm = () => {
     setLayout((l) => ({ ...l, term: true }));
@@ -292,10 +333,12 @@ export function App() {
         <span class="app-name">Wiki ダッシュボード</span>
         <nav class="sess-tabs">
           <button class={`sess-tab${isWiki ? " on" : ""}`} onClick={() => switchTo(WIKI)} title="Wiki（ホーム・ノート・親の AI）">
+            <AiDot state={aiOf("wiki")} />
             Wiki
           </button>
           {children.map((c) => (
             <button key={c.id} class={`sess-tab${child?.id === c.id ? " on" : ""}`} onClick={() => switchTo(c.id)} title={`${c.title}（${agentShort(c.agent)}）`}>
+              <AiDot state={aiOf(c.id)} />
               <span class="sess-tab-title">{c.title}</span>
               <span class="sess-agent">{agentShort(c.agent)}</span>
             </button>
@@ -307,6 +350,10 @@ export function App() {
         <span class="fill" />
         <button class={`toggle${layout.term ? " on" : ""}`} onClick={toggleTerm} title="Ctrl+`">
           ターミナル
+        </button>
+        <button class={`toggle${layout.ai ? " on" : ""}`} onClick={toggleAi} title="AI の作業状況（応答中・許可待ち・ToDo）と、AI への問い合わせ">
+          AI の作業
+          {aiBusy.length > 0 && <span class={`toggle-badge${aiBusy.some((i) => i.state === "waiting") ? " warn" : ""}`}>{aiBusy.length}</span>}
         </button>
         <button class={`toggle${layout.right ? " on" : ""}`} onClick={toggleRight}>
           今日の時間
@@ -384,6 +431,7 @@ export function App() {
             />
           )}
         </div>
+        {layout.ai && <AiPanel current={cur === NEW ? "" : isWiki ? "wiki" : cur} onClose={toggleAi} onOpen={openAiSession} onOpenFile={openFile} />}
         {layout.right && <RightSidebar prefill={prefill} onClose={toggleRight} onOpen={openFile} activePath={activeFile} />}
       </div>
       <StatusBar
@@ -398,4 +446,10 @@ export function App() {
       />
     </div>
   );
+}
+
+/** セッションのタブの印：応答中（青）・許可待ち（橙）。入力待ち・未起動は出さない */
+function AiDot({ state }: { state: AiState | null }) {
+  if (state !== "running" && state !== "waiting") return null;
+  return <span class={`ai-dot ${state}`} title={`AI：${STATE_LABEL[state]}`} />;
 }

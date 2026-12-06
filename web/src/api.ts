@@ -11,6 +11,7 @@ export type ServerEvent =
   | { type: "git"; what: string }
   | { type: "sessions"; created?: string }
   | { type: "repo"; session: string }
+  | { type: "ai"; term: string; state: AiState; prev: AiState | null; notice: string }
   | { type: "child-finish"; id: string; title: string; outcome: "done" | "paused" }
   | { type: "child-done"; id: string; title: string; outcome: "done" | "paused"; report: boolean; delivered: boolean }
   | ({ type: "credits" } & CreditsStatus);
@@ -205,3 +206,16 @@ export function parseDiffTab(tab: string): DiffSpec | null {
     return null;
   }
 }
+
+/** AI の作業状況（F-15〜F-17） */
+export type AiState = "running" | "waiting" | "idle" | "stopped";
+export type AiTodo = { id: string; content: string; active: string; status: "pending" | "in_progress" | "completed" };
+export type AiItem = {
+  term: string; session: string; title: string; agent: string; related: string | null; running: boolean; state: AiState;
+  since: number | null; prompt: string; tool: string; notice: string; todos: AiTodo[]; finished: number | null;
+};
+export const aiApi = {
+  status: () => fetch("/api/ai").then(json<{ items: AiItem[] }>).then((r) => r.items),
+  ask: (term: string, text: string) =>
+    fetch(`/api/ai/${encodeURIComponent(term)}/ask`, { method: "POST", headers: WRITE_HEADERS, body: JSON.stringify({ text }) }).then(json<{ ok: boolean }>),
+};
