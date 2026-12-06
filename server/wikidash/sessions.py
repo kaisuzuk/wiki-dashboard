@@ -5,7 +5,7 @@
 一覧は状態フォルダーの sessions.json に残し、サーバーを起動し直しても並ぶ（AI のプロセスは起動し直す）。
 
 引き継ぎ（F-01・F-03）：作るときに引き継ぎファイル（状態フォルダーの handoff/<id>.md）を書き、その本文を最初の指示として AI に渡す。
-閉じるときは AI に報告を handoff/<id>-report.md に書かせ、親（Wiki）の AI にその報告を渡して Wiki に反映させる。
+閉じるときは AI に報告を書かせ（Claude Code は最後の応答、Copilot CLI は handoff/<id>-report.md）、親（Wiki）の AI にその報告を渡して Wiki に反映させる。
 """
 
 from __future__ import annotations
@@ -36,6 +36,7 @@ class Child:
     prompt: str = ""  # 作るときに入れた指示
     state: str = "active"  # active / reporting（報告を待っている）
     outcome: str | None = None  # done / paused
+    base: str | None = None  # 作業を始めたときのリポジトリの作業ツリー（git の tree）。変わったファイルを出すときの比べる元
 
     @property
     def term_id(self) -> str:
@@ -54,8 +55,17 @@ def prompt_args(command: tuple[str, ...], prompt: str) -> tuple[str, ...]:
 
 
 def dir_args(command: tuple[str, ...], folder: Path) -> tuple[str, ...]:
-    """作業フォルダーの外で読み書きを許すフォルダー（引き継ぎと報告のファイル）。"""
-    return ("--add-dir", str(folder)) if _kind(command) else ()
+    """作業フォルダーの外で書くのを許すフォルダー（報告のファイル）。Copilot CLI だけに付ける。
+
+    Claude Code は報告を最後の応答として書き、フックが会話の記録から読むので、フォルダーを足さない
+    （足すと起動のたびにフォルダーを信頼するか聞かれる）。
+    """
+    return ("--add-dir", str(folder)) if _kind(command) == "copilot" else ()
+
+
+def reports_by_reply(command: tuple[str, ...]) -> bool:
+    """報告を最後の応答として受け取る AI か（Claude Code）。ほかはファイルに書かせる。"""
+    return _kind(command) == "claude"
 
 
 class SessionStore:
@@ -94,7 +104,6 @@ class SessionStore:
         agent, repo = self.agents.get(child.agent), self.repos.get(child.repo)
         if agent is None or repo is None:
             return None
-        # 引き継ぎファイルの置き場所を読み書きできるようにする
         return TermProfile(child.term_id, agent.name, (*agent.command, *dir_args(agent.command, self.handoff_dir)), repo.path)
 
     def handoff_path(self, child: Child) -> Path:
@@ -125,7 +134,7 @@ class SessionStore:
             "",
             "- 作業はこのリポジトリの中だけで行う。Wiki は編集しない（Wiki への反映は、報告を受けた親が行う）。",
             "- 個人情報・認証情報は扱わない。コミットと push は頼まれたときだけ。",
-            "- 終わりの合図（「この作業を完了します」「中断します」）を受けたら、報告を指定のファイルに書く。",
+            "- 終わりの合図（「この作業を完了します」「中断します」）を受けたら、言われた形で報告する。",
             "",
             "まずリポジトリの様子を確かめ、進め方を短く示してから作業を始めてください。",
         ]
@@ -136,14 +145,22 @@ class SessionStore:
 
     def report_request(self, child: Child) -> str:
         what = "完了" if child.outcome == "done" else "中断"
-        return (f"この作業を{what}します。作業の報告を Markdown で {self.report_path(child)} に書いてください。"
-                "見出しは「## 結果」「## 変更したファイル」「## 残課題」「## 次にやること」。書いたら、それ以上の作業はしないでください。")
+        agent = self.agents.get(child.agent)
+        where = ("この返答そのものとして書いてください（ファイルには書かない）"
+                 if agent is None or reports_by_reply(agent.command) else f"{self.report_path(child)} に書いてください")
+        return (f"この作業を{what}します。作業の報告を Markdown で{where}。"
+                "見出しは「## 結果」「## 変更したファイル」「## 残課題」「## 次にやること」。報告のあとは、それ以上の作業はしないでください。")
 
     def set_state(self, child: Child, state: str, outcome: str | None = None) -> None:
         with self._lock:
             child.state = state
             if outcome is not None:
                 child.outcome = outcome
+            self._save()
+
+    def set_base(self, child: Child, base: str | None) -> None:
+        with self._lock:
+            child.base = base
             self._save()
 
     def create(self, repo: str, agent: str, title: str, related: str | None, prompt: str = "") -> Child:

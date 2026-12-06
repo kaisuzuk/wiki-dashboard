@@ -33,7 +33,8 @@ from .events import Broker
 from .home import collect as collect_home
 from .indexes import regenerate as regenerate_indexes
 from .review import Review
-from .sessions import SessionStore, dir_args, prompt_args
+from . import repo_git
+from .sessions import SessionStore, prompt_args
 from .wiki.git import GitError, WikiGit
 from .term import TermManager
 from .credits import Credits
@@ -251,11 +252,10 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         )
     # 子セッション：AI は Wiki のターミナルと同じ定義（フックつき）を、作業フォルダーをリポジトリにして使う
     sessions = SessionStore(state_dir / "sessions.json", config.repos, profiles)
-    # 親（Wiki）の Claude Code：引き継ぎと報告のファイルを読めるようにし、子セッションの作り方を教える
+    # 親（Wiki）の Claude Code：子セッションの作り方を教える
     parent_guide = parent_prompt(config.port, sessions)
     profiles = tuple(
-        dataclasses.replace(p, command=(*p.command, *dir_args(p.command, sessions.handoff_dir),
-                                        *(("--append-system-prompt", parent_guide) if Path(p.command[0]).name == "claude" else ())))
+        dataclasses.replace(p, command=(*p.command, "--append-system-prompt", parent_guide)) if Path(p.command[0]).name == "claude" else p
         for p in profiles
     )
     terms = TermManager(profiles)
@@ -610,7 +610,16 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
                     pass
             return sessions.write_handoff(child, text)
 
+        def base() -> None:
+            """作業を始めたときのリポジトリの作業ツリーを覚える（この作業で変わったファイルを出すため）"""
+            repo = sessions.repos[child.repo].path
+            try:
+                sessions.set_base(child, repo_git.snapshot(repo) if repo_git.is_repo(repo) else None)
+            except repo_git.RepoGitError as e:
+                log.warning("作業を始めたときのリポジトリを覚えられない: %s", e)
+
         first = await asyncio.to_thread(handoff)
+        await asyncio.to_thread(base)
         p = sessions.profile(child)
         if p is not None:
             terms.add(p, child_env(child), prompt_args(p.command, first))
@@ -623,7 +632,7 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         if parent is None or not parent.available():
             return False
         if parent.running:
-            parent.write(text)
+            parent.write("\x1b[200~" + text + "\x1b[201~")  # 改行を含むので貼り付けとして送る
             await asyncio.sleep(0.6)  # 貼り付けとして読まれたあとで送る
             parent.write("\r")
         else:
@@ -647,7 +656,8 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         repo = sessions.repos.get(child.repo)
         block = child.title if done else f"{child.title}（中断）"
         msg = (f"子セッションの作業「{child.title}」（リポジトリ {repo.name if repo else child.repo}）が{'完了' if done else '中断'}しました。"
-               + (f"報告は {report} にあります。読んでから、" if has_report else "報告は書かれませんでした。作業の内容が分かる範囲で、")
+               + (f"子の報告：\n\n{report.read_text(encoding='utf-8', errors='replace').strip()}\n\nこの報告をもとに、" if has_report
+                  else "報告は書かれませんでした。作業の内容が分かる範囲で、")
                + f"今日の Daily（{daily_path(dt.date.today())}）の作業ログの「{block}」の時間ブロックの「進捗」と「残課題」を書いてください。"
                + (f"関連するタスク {child.related} の{'状態を done にし、' if done else ''}メモに結果を1〜2行で足してください。" if child.related else "")
                + "書いたら、何をしたかを短く教えてください。")
@@ -725,6 +735,48 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         except NotFound:
             return err(404, "not_found")
 
+    def child_repo(request: Request):
+        child = sessions.get(request.query_params.get("session", ""))
+        repo = sessions.repos.get(child.repo) if child else None
+        return (child, repo.path) if repo and repo.path.is_dir() else (None, None)
+
+    async def repo_changes(request: Request) -> Response:
+        """子セッションの作業で変わったファイル（作業を始めたときから今まで）。"""
+        child, path = child_repo(request)
+        if child is None:
+            return err(404, "not_found")
+
+        def run() -> dict:
+            if not repo_git.is_repo(path):
+                return {"git": False, "since": None, "changes": []}
+            return {"git": True, "since": "start" if child.base else "head",
+                    "changes": repo_git.changes(path, repo_git.base_of(path, child.base))}
+
+        try:
+            return JSON(await asyncio.to_thread(run))
+        except repo_git.RepoGitError as e:
+            return err(500, "git_error", message=str(e)[:300])
+
+    async def repo_diff(request: Request) -> Response:
+        """子セッションの作業で変わったファイルの、始めたときと今の本文。"""
+        child, path = child_repo(request)
+        if child is None:
+            return err(404, "not_found")
+        rel = request.query_params.get("path", "")
+        rs = repo_store(child.repo)
+
+        def run() -> dict:
+            target = rs.resolve(rel)  # リポジトリの外は読まない
+            after = target.read_text(encoding="utf-8", errors="replace") if target.is_file() else None
+            return {"path": rel, "before": repo_git.show(path, repo_git.base_of(path, child.base), rel), "after": after}
+
+        try:
+            return JSON(await asyncio.to_thread(run))
+        except PathError:
+            return err(400, "bad_path")
+        except repo_git.RepoGitError as e:
+            return err(500, "git_error", message=str(e)[:300])
+
     # --- AI の変更の確認と切り戻し ---
     async def review_approve(request: Request) -> Response:
         body = orjson.loads(await request.body() or b"{}")
@@ -783,8 +835,14 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
             return err(400, "bad_body")
         event, sid = body.get("hook_event_name"), str(body.get("session_id") or "")
         child = sessions.get(str(body.get("child") or ""))
-        if child is not None and child.state == "reporting" and event == "Stop" and sessions.report_path(child).is_file():
-            asyncio.create_task(complete_child(child.id))  # 報告が書けたので親に渡す
+        if child is not None:
+            broker.publish({"type": "repo", "session": child.id})  # 子のリポジトリの変更を読み直させる
+            if child.state == "reporting" and event == "Stop":
+                message = str(body.get("message") or "").strip()
+                if message:  # Claude Code は報告を最後の応答として書く
+                    await asyncio.to_thread(sessions.report_path(child).write_text, message + "\n", "utf-8")
+                if sessions.report_path(child).is_file():
+                    asyncio.create_task(complete_child(child.id))  # 報告がそろったので親に渡す
         if not git.exists:
             return JSON({"ok": False})
         if not in_wiki(body.get("cwd")):  # リポジトリで動く子セッションは Wiki を書かないので、記録しない
@@ -880,6 +938,8 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         Route("/api/sessions/{id}/finish", session_finish, methods=["POST"]),
         Route("/api/repo/tree", repo_tree, methods=["GET"]),
         Route("/api/repo/file", repo_file, methods=["GET"]),
+        Route("/api/repo/changes", repo_changes, methods=["GET"]),
+        Route("/api/repo/diff", repo_diff, methods=["GET"]),
         Route("/api/review/revert", review_revert, methods=["POST"]),
         WebSocketRoute("/api/terminals/{id}", term_ws),
         Route("/", index),

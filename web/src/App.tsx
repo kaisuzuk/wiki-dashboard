@@ -12,7 +12,7 @@ import { NoteView } from "./components/NoteView";
 import { RightSidebar } from "./components/RightSidebar";
 import { StatusBar } from "./components/StatusBar";
 import { TERM_FOCUS, TerminalPanel } from "./components/TerminalPanel";
-import { ChildHome, NewSession, RepoExplorer, RepoView } from "./components/Sessions";
+import { ChildHome, NewSession, RepoChangesPanel, RepoExplorer, RepoView, useRepoChanges } from "./components/Sessions";
 import { refreshSessions, setSessions, useSessions } from "./sessions";
 import { startWork, stopWork } from "./recordWork";
 import { sessionApi, type Child } from "./api";
@@ -180,10 +180,19 @@ export function App() {
 
   const openRepoFile = (path: string) => setCurrentView((v) => ({ ...v, tabs: v.tabs.includes(path) ? v.tabs : [...v.tabs, path], active: path }));
 
-  const activeSpec = isWiki ? parseDiffTab(view.active) : null;
+  const activeSpec = cur === NEW ? null : parseDiffTab(view.active);
   const activeFile = !isWiki || view.active === HOME ? null : activeSpec ? activeSpec.path : view.active;
-  const left = isWiki ? (view.left ?? "files") : "files";
-  const setLeft = (v: "files" | "git") => updateView(WIKI, (x) => ({ ...x, left: v }));
+  const left = cur === NEW ? "files" : (view.left ?? "files");
+  const setLeft = (v: "files" | "git") => updateView(isWiki ? WIKI : cur, (x) => ({ ...x, left: v }));
+  const repoChanges = useRepoChanges(child);
+  /** 子セッションの変更の比較タブ（同じファイルは1つにまとめる） */
+  const openRepoDiff = (spec: DiffSpec) => {
+    const id = diffTab(spec);
+    setCurrentView((v) => {
+      const same = v.tabs.find((t) => parseDiffTab(t)?.path === spec.path);
+      return { ...v, tabs: same ? v.tabs.map((t) => (t === same ? id : t)) : [...v.tabs, id], active: id };
+    });
+  };
   const setGitView = (v: GitView) => updateView(WIKI, (x) => ({ ...x, gitView: v }));
   /** ホームの「AI の確認待ち」：変更と履歴の「確認」を開き、1件目の比較を出す */
   const showReview = () => {
@@ -246,7 +255,6 @@ export function App() {
       .then(setSessions);
 
   const tabLabel = (t: string) => {
-    if (!isWiki) return baseName(t);
     const spec = parseDiffTab(t);
     return spec ? <span class="tab-diff">{diffLabel(spec)}</span> : baseName(t);
   };
@@ -255,6 +263,7 @@ export function App() {
   const main = () => {
     if (cur === NEW) return <NewSession info={sessions} onCreated={created} related={activeFile && !activeFile.startsWith("1_daily/") ? activeFile : null} />;
     if (child) {
+      if (activeSpec) return <DiffView spec={activeSpec} key={view.active} onOpen={openRepoFile} />;
       return view.active ? (
         <RepoView repo={child.repo} path={view.active} key={view.active} />
       ) : (
@@ -303,6 +312,12 @@ export function App() {
           <button class={`act-btn${left === "files" ? " on" : ""}`} title="エクスプローラー" onClick={() => setLeft("files")}>
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2h8.4A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" fill="none" stroke="currentColor" stroke-width="1.8" /></svg>
           </button>
+          {child && (
+            <button class={`act-btn${left === "git" ? " on" : ""}`} title="この作業の変更（比較）" onClick={() => setLeft("git")}>
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="6" cy="5.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><circle cx="6" cy="18.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><circle cx="18" cy="9" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M6 7.7v8.6M18 11.2c0 4-6 3-11 5.6" fill="none" stroke="currentColor" stroke-width="1.8" /></svg>
+              {(repoChanges?.changes.length ?? 0) > 0 && <span class="act-badge" title={`この作業で変わったファイル ${repoChanges?.changes.length}件`}>{repoChanges?.changes.length}</span>}
+            </button>
+          )}
           {isWiki && (
             <button class={`act-btn${left === "git" ? " on" : ""}`} title="変更と履歴（コミット・比較）" onClick={() => setLeft("git")}>
               <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="6" cy="5.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><circle cx="6" cy="18.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><circle cx="18" cy="9" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M6 7.7v8.6M18 11.2c0 4-6 3-11 5.6" fill="none" stroke="currentColor" stroke-width="1.8" /></svg>
@@ -315,7 +330,11 @@ export function App() {
           )}
         </nav>
         {child ? (
-          <RepoExplorer child={child} info={sessions} activePath={view.active || null} onOpen={openRepoFile} />
+          left === "git" ? (
+            <RepoChangesPanel child={child} info={sessions} data={repoChanges} onDiff={openRepoDiff} />
+          ) : (
+            <RepoExplorer child={child} info={sessions} activePath={view.active || null} onOpen={openRepoFile} />
+          )
         ) : left === "files" || !isWiki ? (
           <Explorer activePath={activeFile} activeTab={view.active} onOpen={openFile} onDiff={openDiff} />
         ) : (

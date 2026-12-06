@@ -19,6 +19,7 @@ def main() -> None:
         loop="uvloop",
         http="httptools",
         ws="websockets-sansio",
+        timeout_graceful_shutdown=3,  # 変更通知（SSE）やターミナルがつながったままでも、止めるときは3秒で切る
     )
 
 

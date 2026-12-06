@@ -120,7 +120,9 @@ def test_handoff_and_first_prompt(make, wiki):
         assert "完了番号のずれを直す" in text and "テストが通るように直す" in text and "# 性能測定" in text and "Wiki は編集しない" in text
         term = c.app.state.terms.get(child["term"])
         assert term.once_args == (text,)  # 最初の起動のときだけ、引き継ぎの本文を最初の指示として渡す
-        assert "--add-dir" in term.profile.command and term.env["WIKIDASH_CHILD"] == child["id"]
+        # Claude Code にはフォルダーを足さない（起動のたびに信頼するか聞かれるため）。報告は最後の応答で受け取る
+        assert "--add-dir" not in term.profile.command and term.env["WIKIDASH_CHILD"] == child["id"]
+        assert "この返答そのもの" in store.report_request(store.get(child["id"]))
         # 親（Wiki）の Claude には子の作り方を教える
         parent = c.app.state.terms.get("claude").profile.command
         assert "--append-system-prompt" in parent and "ai_cli.py" in parent[parent.index("--append-system-prompt") + 1]
@@ -151,3 +153,60 @@ def test_report_hook_completes_child(make):
             import time
             time.sleep(0.05)
         assert store.get(cid) is None
+
+
+def _wait_gone(store, cid):
+    import time
+    for _ in range(40):
+        if store.get(cid) is None:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_report_as_last_reply(make):
+    with make() as c:
+        cid = c.post("/api/sessions", json={"repo": "sample", "agent": "claude", "title": "x"}, headers=W).json()["created"]
+        store = c.app.state.sessions
+        child = store.get(cid)
+        store.set_state(child, "reporting", "done")
+        c.post("/api/claude/hook", json={"hook_event_name": "Stop", "session_id": "k", "child": cid, "cwd": "/tmp",
+                                         "message": "## 結果\n\n直した"}, headers=W)
+        assert _wait_gone(store, cid)
+
+
+def test_last_message_from_transcript(tmp_path):
+    import json
+    from wikidash.claude_hook import last_message
+    t = tmp_path / "t.jsonl"
+    t.write_text("\n".join(json.dumps(r) for r in [
+        {"type": "user", "message": {"content": "報告して"}},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "## 結果\n直した"}]}},
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "x"}]}},
+    ]), encoding="utf-8")
+    assert last_message({"transcript_path": str(t)}) == "## 結果\n直した"
+    assert last_message({"last_assistant_message": "a"}) == "a"
+
+
+def test_repo_changes_since_start(make, repo):
+    import subprocess
+    run = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
+    run("init", "-q")
+    run("-c", "user.name=t", "-c", "user.email=t@example.invalid", "add", "-A")
+    run("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "init")
+    (repo / "README.md").write_text("# サンプル\n始める前の変更\n", encoding="utf-8")  # 始める前の変更は出さない
+    with make() as c:
+        cid = c.post("/api/sessions", json={"repo": "sample", "agent": "claude", "title": "x"}, headers=W).json()["created"]
+        assert c.get(f"/api/repo/changes?session={cid}").json() == {"git": True, "since": "start", "changes": []}
+        (repo / "src" / "main.py").write_text("print('hi')\nprint('bye')\n", encoding="utf-8")
+        (repo / "new.txt").write_text("new\n", encoding="utf-8")
+        run("-c", "user.name=t", "-c", "user.email=t@example.invalid", "add", "new.txt")
+        run("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "AI のコミット")
+        ch = {x["path"]: x for x in c.get(f"/api/repo/changes?session={cid}").json()["changes"]}
+        assert set(ch) == {"src/main.py", "new.txt"}
+        assert ch["new.txt"]["kind"] == "added" and ch["src/main.py"]["added"] == 2 and ch["src/main.py"]["removed"] == 1
+        d = c.get(f"/api/repo/diff?session={cid}&path=src/main.py").json()
+        assert d["before"] == "print('hello')\n" and d["after"].endswith("bye')\n")
+        assert c.get(f"/api/repo/diff?session={cid}&path=../x").status_code == 400
+        # リポジトリのインデックスは変えない
+        assert subprocess.run(["git", "-C", str(repo), "diff", "--cached", "--name-only"], capture_output=True, text=True).stdout == ""

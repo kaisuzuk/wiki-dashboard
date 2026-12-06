@@ -3,7 +3,7 @@ import { api, baseName, gitApi, type DiffSource, type DiffSpec } from "../api";
 import { drafts } from "../drafts";
 import { events } from "../events";
 import { rebaseBlock, replaceLines, resolveLink } from "../markdown/blocks";
-import { diffText, fold, toRows, type Op, type Row } from "../markdown/diff";
+import { diffLines, diffText, fold, toRows, type Op, type Row } from "../markdown/diff";
 
 type Props = { spec: DiffSpec; onOpen: (path: string) => void; onReviewed?: (path: string) => void };
 type Prefs = { layout: "split" | "unified"; mode: "preview" | "source"; all: boolean };
@@ -34,6 +34,8 @@ function describe(spec: DiffSpec): { title: string; before: string; after: strin
       return { title: `コミット ${time(spec.at)}${spec.message ? `「${spec.message}」` : ""}`, before: "1つ前のコミット", after: "このコミット" };
     case "review":
       return { title: "AI の変更", before: "AI が書き換える前", after: "今のファイル" };
+    case "repo":
+      return { title: "この作業の変更", before: "作業を始めたとき", after: "今のファイル" };
   }
 }
 
@@ -64,7 +66,9 @@ export function DiffView({ spec, onOpen, onReviewed }: Props) {
     });
   const [opened, setOpened] = useState<Set<number>>(new Set());
   const info = describe(spec);
-  const live = spec.kind === "head" || spec.kind === "draft" || spec.kind === "review"; // 今の内容と比べるものは、変わったら読み直す
+  const live = spec.kind === "head" || spec.kind === "draft" || spec.kind === "review" || spec.kind === "repo"; // 今の内容と比べるものは、変わったら読み直す
+  const code = spec.kind === "repo" && !/\.(md|markdown)$/i.test(spec.path); // Markdown 以外は1行ずつ、ソースで出す
+  const mode = code ? "source" : prefs.mode;
 
   const reload = () =>
     loadSource(spec).then(
@@ -79,6 +83,10 @@ export function DiffView({ spec, onOpen, onReviewed }: Props) {
   useEffect(() => {
     if (!live) return;
     const offFiles = events.on((ev) => {
+      if (spec.kind === "repo") {
+        if (ev.type === "repo" && ev.session === spec.session) reload();
+        return;
+      }
       if ((ev.type === "files" && ev.changes.some((c) => c.path === spec.path)) || (ev.type === "git" && ev.what === "commit")) reload();
     });
     const offDrafts = spec.kind === "draft" ? drafts.on(reload) : () => undefined;
@@ -90,7 +98,9 @@ export function DiffView({ spec, onOpen, onReviewed }: Props) {
 
   const ops = useMemo(
     () =>
-      src
+      src && code
+        ? diffLines(src.before, src.after)
+        : src
         ? diffText(src.before, src.after, (s) => {
             const p = resolveLink(spec.path, s);
             return p === null ? s : api.rawUrl(p);
@@ -124,7 +134,7 @@ export function DiffView({ spec, onOpen, onReviewed }: Props) {
   };
 
   const content = (o: Op) =>
-    prefs.mode === "source" ? (
+    mode === "source" ? (
       <pre class="dl-src">{o.unit.source}</pre>
     ) : (
       <div
@@ -178,16 +188,18 @@ export function DiffView({ spec, onOpen, onReviewed }: Props) {
               1列
             </button>
           </div>
-          <div class="seg diff-seg">
-            <button class={`seg-btn${prefs.mode === "preview" ? " on" : ""}`} onClick={() => setPrefs({ mode: "preview" })}>
-              プレビュー
-            </button>
-            <button class={`seg-btn${prefs.mode === "source" ? " on" : ""}`} onClick={() => setPrefs({ mode: "source" })}>
-              ソース
-            </button>
-          </div>
+          {!code && (
+            <div class="seg diff-seg">
+              <button class={`seg-btn${mode === "preview" ? " on" : ""}`} onClick={() => setPrefs({ mode: "preview" })}>
+                プレビュー
+              </button>
+              <button class={`seg-btn${mode === "source" ? " on" : ""}`} onClick={() => setPrefs({ mode: "source" })}>
+                ソース
+              </button>
+            </div>
+          )}
           <button class="btn small" onClick={() => onOpen(spec.path)}>
-            ノートを開く
+            {spec.kind === "repo" ? "ファイルを開く" : "ノートを開く"}
           </button>
         </div>
         <div class="diff-bar">
@@ -301,6 +313,6 @@ function ReviewBar({ spec, isNew, onDone }: { spec: Extract<DiffSpec, { kind: "r
 }
 
 export function diffLabel(spec: DiffSpec): string {
-  const mark = { head: "変更", draft: "未保存", save: "保存", claude: "AI", commit: "履歴", review: "確認" }[spec.kind];
+  const mark = { head: "変更", draft: "未保存", save: "保存", claude: "AI", commit: "履歴", review: "確認", repo: "変更" }[spec.kind];
   return `${mark}：${baseName(spec.path)}`;
 }

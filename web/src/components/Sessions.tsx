@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
-import { baseName, parentDir, sessionApi, type Child, type Entry, type RepoFile, type SessionsInfo } from "../api";
+import { baseName, parentDir, sessionApi, type Child, type DiffSpec, type Entry, type RepoChanges, type RepoFile, type SessionsInfo } from "../api";
+import { events } from "../events";
+import { FileRow } from "./GitPanel";
 import { createMarkdown } from "../markdown/blocks";
 import { label, loadOptions } from "./RightSidebar";
 
@@ -277,6 +279,60 @@ export function RepoView({ repo, path }: { repo: string; path: string }) {
       {file?.binary && <p class="g-none">テキストではないファイルです（{Math.round(file.size / 1024)} KB）</p>}
       {file?.truncated && <p class="g-none">大きいファイルなので、最初の 1MB だけを表示しています</p>}
       {file && !file.binary && (isMd ? <div class="md repo-md" dangerouslySetInnerHTML={{ __html: html }} onClick={(e) => (e.target as HTMLElement).closest("a") && e.preventDefault()} /> : <pre class="repo-code">{file.text}</pre>)}
+    </div>
+  );
+}
+
+
+/** 子セッションの左「この作業の変更」：作業を始めたときから変わったファイル（AI のコミットも含む）。押すと比較タブを開く。 */
+export function useRepoChanges(child: Child | null): RepoChanges | null {
+  const [data, setData] = useState<RepoChanges | null>(null);
+  useEffect(() => {
+    setData(null);
+    if (!child) return;
+    const load = () => sessionApi.changes(child.id).then(setData, () => undefined);
+    load();
+    const off = events.on((ev) => {
+      if (ev.type === "repo" && ev.session === child.id) load();
+    });
+    const t = setInterval(load, 30000); // AI の外で変わったものも拾う
+    return () => (off(), clearInterval(t));
+  }, [child?.id]);
+  return data;
+}
+
+export function RepoChangesPanel({ child, info, data, onDiff }: { child: Child; info: SessionsInfo | null; data: RepoChanges | null; onDiff: (spec: DiffSpec) => void }) {
+  const list = data?.changes ?? [];
+  return (
+    <div class="explorer git-panel">
+      <div class="pane-title" title={repoOf(info, child.repo)?.path}>
+        この作業の変更
+      </div>
+      <div class="g-list">
+        {data && !data.git && <div class="g-none">このリポジトリは Git で管理されていないため、変更を出せません。</div>}
+        {data?.git && (
+          <>
+            <div class="g-sec" title={data.since === "start" ? "作業を始めたときの状態と今を比べます（AI のコミットも含む）" : "最後のコミットと今を比べます"}>
+              {data.since === "start" ? "作業を始めてから" : "最後のコミットから"} <span class="g-num">{list.length}</span>
+            </div>
+            {list.length === 0 && <div class="g-none">ありません</div>}
+            {list.map((r) => (
+              <FileRow
+                key={r.path}
+                path={r.path}
+                kind={r.kind}
+                extra={
+                  <span class="g-stat">
+                    <span class="add">＋{r.added}</span> <span class="del">−{r.removed}</span>
+                  </span>
+                }
+                onOpen={() => onDiff({ kind: "repo", path: r.path, session: child.id })}
+              />
+            ))}
+          </>
+        )}
+        {!data && <div class="g-none">読み込み中…</div>}
+      </div>
     </div>
   );
 }

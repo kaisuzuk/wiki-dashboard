@@ -174,15 +174,16 @@ STEP 0（現行機能の再現）を8つのマイルストーンで作り、旧�
 - 子セッション＝リポジトリで AI と1つの作業をする場所。設定ファイルの `[[repo]]`（`name`・`path`、`id` は省略可）から選び、AI は Wiki のターミナルと同じ定義（`[[terminal]]`、Claude にはフックつき）を作業フォルダーをリポジトリにして起動する。画面から受け取るのはリポジトリと AI の id・作業名・関連だけ。
 - 「＋ 新しい作業」は画面の中のフォーム（作業名・リポジトリ・AI・関連・指示）。「作って始める」でそのタブに切り替わり、ターミナルを開き、作業記録を始める（記録中の作業は同じ時刻で終える）。
 - 子セッションに切り替えると、左はリポジトリのエクスプローラー（読むだけ。隠しファイルと `.git`・`node_modules` などは出さない）、ターミナルはその作業の AI だけ、右の作業記録の入力欄に作業名と関連が入る（記録中の作業はそのまま）。タブを何も開いていないときは概要（リポジトリ・AI・関連、「〇〇と話す」「この作業を閉じる」）。
+- 子の左のアクティビティバーで「エクスプローラー」と「この作業の変更」を切り替える。この作業の変更は、作業を始めたときの作業ツリー（コミットしていない変更も含む）と今を比べたファイルの一覧（＋−の行数。AI のコミットも含む）で、押すと比較タブを開く（Markdown 以外は1行ずつ、ソースで出す）。始めたときの状態は、リポジトリの一時的なインデックスで tree にして `sessions.json` の `base` に持つ（リポジトリのインデックス・ブランチは変えない。`server/wikidash/repo_git.py`）。子の AI の応答の始まりと終わりに読み直す。
 - 一覧は状態フォルダーの `sessions.json`。サーバーを起動し直しても残る（AI は起動し直す）。
 - Copilot CLI の応答も AI の編集と確認待ちに入れる：サーバーが起動時に `~/.copilot/hooks/wikidash.json`（`COPILOT_HOME` があればその下）に UserPromptSubmit・Stop のフックを置く（`[git] copilot_hooks = false` で置かない）。フックの `cwd` が Wiki の外（子セッション）なら Wiki の記録はしない。
-- API：`GET /api/sessions`、`POST /api/sessions`（`{repo, agent, title, related, prompt}`）、`POST /api/sessions/{id}/finish`（`{outcome: done|paused}`）、`DELETE /api/sessions/{id}`、`GET /api/repo/tree?repo=&dir=`、`GET /api/repo/file?repo=&path=`。変更通知 `{"type":"sessions","created"?}`・`{"type":"child-done",...}`。
+- API：`GET /api/sessions`、`POST /api/sessions`（`{repo, agent, title, related, prompt}`）、`POST /api/sessions/{id}/finish`（`{outcome: done|paused}`）、`DELETE /api/sessions/{id}`、`GET /api/repo/tree?repo=&dir=`、`GET /api/repo/file?repo=&path=`、`GET /api/repo/changes?session=`、`GET /api/repo/diff?session=&path=`。変更通知 `{"type":"repo","session":id}`・`{"type":"sessions","created"?}`・`{"type":"child-done",...}`。
 
 ### 親から子へ・引き継ぎファイル（S1-3、`server/wikidash/sessions.py`・`server/wikidash/ai_cli.py`・`web/src/recordWork.ts`）
 
-- 子を作ると、状態フォルダーの `handoff/<id>.md` に引き継ぎファイル（作業名・リポジトリ・指示・関連ノートの本文・決まり：Wiki は書き換えない、言われたら報告を書く）を書き、子の AI を最初の指示つきで起動する（コマンド名のすぐ後ろに、Claude は位置引数、Copilot は `-i` で置く。`--add-dir` に飲み込まれないため）。子と Wiki の AI には `--add-dir <状態フォルダー>/handoff` を付ける。
+- 子を作ると、状態フォルダーの `handoff/<id>.md` に引き継ぎファイル（作業名・リポジトリ・指示・関連ノートの本文・決まり：Wiki は書き換えない、言われたら報告を書く）を書き、子の AI を最初の指示つきで起動する（コマンド名のすぐ後ろに、Claude は位置引数、Copilot は `-i` で置く。`--add-dir` に飲み込まれないため）。Claude Code にはフォルダーを足さない（足すと起動のたびに信頼するか聞かれる）。Copilot CLI には報告を書くために `--add-dir <状態フォルダー>/handoff` を付ける。
 - 親（Wiki の Claude）には `--append-system-prompt` で子の作り方を渡す。親は `python ai_cli.py <ポート> new --repo … --title … [--related …] [--prompt …] [--agent …]` で子を作る（`repos` で一覧）。親が作った子も画面が同じように開き、作業記録を始める（`{"type":"sessions","created":id}`）。
-- 「この作業を閉じる」で「完了」か「中断」を選ぶ。作業記録を終え（中断は作業名に「（中断）」）、子の AI に `handoff/<id>-report.md`（結果・変更したファイル・残課題・次にやること）を書かせる。子の応答が終わって報告があれば（Stop フック）、子を終了して報告を親の Claude のターミナルに渡し、Daily の時間ブロックの進捗・残課題と関連タスクの更新を頼む。画面は Wiki に戻り、親のターミナルを開いて知らせを出す。子の AI が動いていなければすぐ、報告が来なければ240秒（`REPORT_WAIT`）で、報告なしとして親に渡す。
+- 「この作業を閉じる」で「完了」か「中断」を選ぶ。作業記録を終え（中断は作業名に「（中断）」）、子の AI に報告（結果・変更したファイル・残課題・次にやること）を書かせる。Claude Code は最後の応答として書き、Stop フック（`claude_hook.py`）が `last_assistant_message` か会話の記録（`transcript_path`）から読んで送る。Copilot CLI は `handoff/<id>-report.md` に書く。報告がそろうと `handoff/<id>-report.md` に残し、子を終了して報告の本文を親の Claude のターミナルに貼り付けて渡し、Daily の時間ブロックの進捗・残課題と関連タスクの更新を頼む。画面は Wiki に戻り、親のターミナルを開いて知らせを出す。子の AI が動いていなければすぐ、報告が来なければ240秒（`REPORT_WAIT`）で、報告なしとして親に渡す。
 
 ### 画面の決まり
 

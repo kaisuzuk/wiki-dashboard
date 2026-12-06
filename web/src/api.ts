@@ -10,6 +10,7 @@ export type ServerEvent =
   | ({ type: "outlook" } & OutlookStatus)
   | { type: "git"; what: string }
   | { type: "sessions"; created?: string }
+  | { type: "repo"; session: string }
   | { type: "child-done"; id: string; title: string; outcome: "done" | "paused"; report: boolean; delivered: boolean }
   | ({ type: "credits" } & CreditsStatus);
 export type CreditUsage = { percent: number | null; used: number | null; limit: number | null; unit: string | null; resets: string | null };
@@ -111,7 +112,8 @@ export type DiffSpec =
   | { kind: "save"; path: string; id: string; at?: number }
   | { kind: "claude"; path: string; id: string; prompt?: string; at?: number }
   | { kind: "draft"; path: string }
-  | { kind: "review"; path: string };
+  | { kind: "review"; path: string }
+  | { kind: "repo"; path: string; session: string };
 export type DiffSource = { path: string; before: string | null; after: string | null };
 
 export const gitApi = {
@@ -128,6 +130,7 @@ export const gitApi = {
   saves: () => fetch("/api/git/saves").then(json<{ saves: SaveRecord[] }>).then((r) => r.saves),
   claude: () => fetch("/api/git/claude").then(json<{ turns: ClaudeTurn[]; active: number }>),
   source: (spec: Exclude<DiffSpec, { kind: "draft" }>) => {
+    if (spec.kind === "repo") return sessionApi.diff(spec.session, spec.path);
     const q = new URLSearchParams({ kind: spec.kind, path: spec.path });
     if (spec.kind === "commit") q.set("sha", spec.sha);
     if (spec.kind === "save" || spec.kind === "claude") q.set("id", spec.id);
@@ -149,6 +152,8 @@ export type Child = {
 };
 export type RepoInfo = { id: string; name: string; path: string; exists: boolean };
 export type SessionsInfo = { repos: RepoInfo[]; agents: { id: string; name: string }[]; children: Child[] };
+export type RepoChange = { path: string; kind: ChangeKind; added: number; removed: number };
+export type RepoChanges = { git: boolean; since: "start" | "head" | null; changes: RepoChange[] };
 export type RepoFile = { path: string; text: string; binary: boolean; size: number; truncated: boolean };
 
 export const sessionApi = {
@@ -164,6 +169,10 @@ export const sessionApi = {
     fetch(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE", headers: WRITE_HEADERS, signal: AbortSignal.timeout(15000) }).then(json<SessionsInfo>),
   tree: (repo: string, dir = "") =>
     fetch(`/api/repo/tree?repo=${encodeURIComponent(repo)}&dir=${encodeURIComponent(dir)}`).then(json<{ entries: Entry[] }>),
+  /** この作業で変わったファイル（作業を始めたときから今まで。since が head なら最後のコミットから） */
+  changes: (session: string) => fetch(`/api/repo/changes?session=${encodeURIComponent(session)}`).then(json<RepoChanges>),
+  diff: (session: string, path: string) =>
+    fetch(`/api/repo/diff?session=${encodeURIComponent(session)}&path=${encodeURIComponent(path)}`).then(json<DiffSource>),
   file: (repo: string, path: string) => fetch(`/api/repo/file?repo=${encodeURIComponent(repo)}&path=${encodeURIComponent(path)}`).then(json<RepoFile>),
 };
 

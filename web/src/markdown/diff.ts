@@ -123,6 +123,27 @@ export function diffUnits(before: Unit[], after: Unit[], imageSrc?: ImageSrc): O
   return markWords(ops, { imageSrc });
 }
 
+/** Markdown 以外のファイル（コード）は1行ずつ比べる。表示はソースだけ。 */
+export function diffLines(before: string | null, after: string | null): Op[] {
+  const units = (t: string | null): Unit[] =>
+    t === null || t === "" ? [] : t.replace(/\n$/, "").split("\n").map((source) => ({ source: source || " ", html: "", indent: 0, kind: "line" }));
+  const a = units(before);
+  const b = units(after);
+  const steps = lcs(a, b, (x, y) => x.source.trimEnd() === y.source.trimEnd());
+  const ops: Op[] = [];
+  let i = 0;
+  let j = 0;
+  for (const s of steps) {
+    if (s === "same") {
+      ops.push({ op: "same", unit: b[j] });
+      i++;
+      j++;
+    } else if (s === "del") ops.push({ op: "del", unit: a[i++] });
+    else ops.push({ op: "add", unit: b[j++] });
+  }
+  return ops;
+}
+
 const TOKEN = /[\p{L}\p{N}_]+|\s+|./gsu;
 const ASCII_WORD = /^[A-Za-z0-9_]+$/;
 

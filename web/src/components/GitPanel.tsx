@@ -31,7 +31,7 @@ export const when = (at: number) => {
     : d.toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 };
 
-function FileRow({ path, kind, time, checked, onCheck, onOpen, extra }: {
+export function FileRow({ path, kind, time, checked, onCheck, onOpen, extra }: {
   path: string; kind?: ChangeKind; time?: string; checked?: boolean; onCheck?: (v: boolean) => void; onOpen: () => void; extra?: ComponentChildren;
 }) {
   return (

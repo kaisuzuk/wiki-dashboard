@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collapse, diffText, wordMarks } from "./diff";
+import { collapse, diffText, wordMarks, diffLines } from "./diff";
 
 const BEFORE = `# 性能測定
 
@@ -63,5 +63,15 @@ describe("collapse", () => {
     const shown = collapse(ops);
     expect(shown[0].kind).toBe("gap");
     expect(shown.filter((s) => s.kind === "op").length).toBe(6);
+  });
+});
+
+describe("diffLines（コード）", () => {
+  it("1行ずつ比べる", () => {
+    const ops = diffLines("a\nb\nc\n", "a\nB\nc\nd\n");
+    expect(ops.map((o) => `${o.op}:${o.unit.source}`)).toEqual(["same:a", "del:b", "add:B", "same:c", "add:d"]);
+  });
+  it("新しいファイル", () => {
+    expect(diffLines(null, "x\n").map((o) => o.op)).toEqual(["add"]);
   });
 });
