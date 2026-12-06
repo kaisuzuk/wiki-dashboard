@@ -261,6 +261,15 @@ body.resizing-x iframe, body.resizing-x .xterm { pointer-events: none; }
 .memo-input { width: 340px; height: 20px; padding: 0 6px; font: inherit; border: 1px solid var(--accent); border-radius: 4px; background: #fff; color: var(--ink); outline: none; }
 .memo-msg { color: var(--accent); }
 .memo-msg.warn { color: var(--warn); }
+.recbar { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.recbar-input { font: inherit; font-size: 12px; height: 20px; padding: 0 6px; border: 1px solid #c3cbd8; border-radius: 4px; background: #fff; width: 170px; }
+.recbar-input:focus { outline: none; border-color: var(--accent); }
+.recbar-title { font-weight: 700; color: var(--ink); max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+.status-btn.rec.interrupt .rec-dot { color: var(--warn); }
+.recbar-back { display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; padding: 0 0 0 8px; border-left: 1px solid #c3cbd8; min-width: 0; color: var(--ink); }
+.recbar-back-label { color: var(--accent); font-weight: 700; flex: none; }
+.recbar-back .rec-title { font-weight: 700; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.recbar-note { color: var(--sub); max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 .status-btn.credit { display: inline-flex; align-items: center; gap: 6px; }
 .credit-name { color: var(--sub); }
 .credit-meter { width: 44px; height: 6px; border-radius: 3px; background: #c9d1de; overflow: hidden; }

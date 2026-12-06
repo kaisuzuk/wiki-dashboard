@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { api, ConflictError, type CreditItem, type MirrorStatus } from "../api";
 import { events } from "../events";
 import { appendMemo, countMemos, MEMO_PATH, oneLine } from "../memo";
-import { dailyPath, running, toMin, type LogBlock } from "../worklog";
+import { dailyPath, running, type LogBlock } from "../worklog";
+import { RecordBar } from "./RecordBar";
 
 type Props = {
   connected: boolean;
@@ -185,7 +186,6 @@ export function StatusBar({ connected, wiki, mirror, unsaved, onUnsaved, onRunMi
   const last = mirror?.lastSync ? new Date(mirror.lastSync * 1000).toLocaleTimeString("ja-JP") : "未実行";
   const { block, now } = useRunning();
   const [credits, refreshCredits] = useCredits();
-  const elapsed = block ? Math.max(0, now.getHours() * 60 + now.getMinutes() - toMin(block.start)) : 0;
   return (
     <footer class="status">
       <span class={connected ? "ok" : "ng"}>{connected ? "● 接続中" : "● 再接続中…"}</span>
@@ -195,11 +195,7 @@ export function StatusBar({ connected, wiki, mirror, unsaved, onUnsaved, onRunMi
           未保存 {unsaved}件
         </button>
       )}
-      {block && (
-        <button class="status-btn rec" onClick={onShowTime} title="今日の時間を開く">
-          <span class="rec-dot">●</span> {block.meeting ? "会議中" : "記録中"} {block.start}〜 <span class="rec-title">{block.title}</span>（{elapsed >= 60 ? `${Math.floor(elapsed / 60)}時間${elapsed % 60}分` : `${elapsed}分`}）
-        </button>
-      )}
+      <RecordBar block={block} now={now} onShowTime={onShowTime} />
       <Memo onOpen={onOpen} />
       <span class="fill" />
       {credits.map((c) => (

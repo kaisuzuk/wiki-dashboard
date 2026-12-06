@@ -4,7 +4,7 @@ import { baseTitle, dailyPath, hhmm, newDaily, relatedLink, running, startEntry,
 
 const TEMPLATE = "_templates/daily.md";
 
-async function changeToday(change: (text: string) => string): Promise<boolean> {
+export async function changeToday(change: (text: string) => string): Promise<boolean> {
   const path = dailyPath(new Date());
   for (let i = 0; i < 3; i++) {
     let cur = await api.readOrNull(path);
