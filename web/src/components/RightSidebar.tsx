@@ -72,8 +72,12 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
   const [offset, setOffset] = useState(0); // 表示する日（今日からの日数）
   const [today, setToday] = useState<FileData | null>(null);
   const [viewed, setViewed] = useState<FileData | null>(null);
-  const [view, setView] = useState<"actual" | "plan">("actual");
+  const [view, setViewRaw] = useState<"actual" | "plan">("actual");
   const [draft, setDraft] = useState<Draft | null>(null);
+  const setView = (v: "actual" | "plan") => {
+    setViewRaw(v);
+    setDraft((d) => (d && d.kind !== v ? null : d));
+  };
   const [interrupt, setInterrupt] = useState<string | null>(null);
   const [options, setOptions] = useState<Option[]>([]);
   const [ending, setEnding] = useState<Ending | null>(null);
@@ -192,7 +196,7 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
     progress: "",
   });
   /** 予定を押したら、同じ時刻と名前で実績に入れる準備をする（会議として） */
-  const copyPlan = (p: PlanItem) => setDraft({ ...blank(toMin(p.start), p.end ? toMin(p.end) : toMin(p.start) + 30), kind: "actual", title: p.title, meeting: true });
+  const copyPlan = (p: PlanItem) => (setView("actual"), setDraft({ ...blank(toMin(p.start), p.end ? toMin(p.end) : toMin(p.start) + 30), kind: "actual", title: p.title, meeting: true }));
   /** 実績をダブルクリックしたら、同じ内容をそのブロックのすぐ後ろに入れる準備をする */
   const copyBlock = (b: LogBlock) => {
     const s = b.end ? toMin(b.end) : toMin(b.start);
@@ -343,8 +347,6 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
           </button>
         </div>
 
-        {draft && <DraftForm draft={draft} options={relatedOptions} busy={busy} onChange={setDraft} onSave={save} onCancel={() => setDraft(null)} />}
-
         <Timeline
           view={view}
           plan={plan}
@@ -355,8 +357,10 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
           ready={loaded}
           onPickPlan={copyPlan}
           onCopyBlock={copyBlock}
-          onCreate={(m) => setDraft(blank(m))}
+          onCreate={(m, e) => setDraft(blank(m, e))}
           onRetime={retimeBlock}
+          draft={draft && draft.kind === view ? draft : null}
+          editor={draft && <DraftForm draft={draft} options={relatedOptions} busy={busy} onChange={setDraft} onSave={save} onCancel={() => setDraft(null)} />}
         />
 
         <div class="sched-foot">
@@ -375,66 +379,75 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
   );
 }
 
-/** あとから入れる1件のフォーム（タイムラインの上に出す） */
+/** あとから入れる1件の欄（タイムラインの、その時間のすぐ下に重ねて出す） */
 function DraftForm({ draft: d, options, busy, onChange, onSave, onCancel }: {
   draft: Draft; options: Option[]; busy: boolean; onChange: (d: Draft) => void; onSave: (d: Draft) => void; onCancel: () => void;
 }) {
   const set = (p: Partial<Draft>) => onChange({ ...d, ...p });
-  const valid = d.title.trim() && toMin(d.end) > toMin(d.start);
+  const valid = d.title.trim() && HHMM.test(d.start) && HHMM.test(d.end) && toMin(d.end) > toMin(d.start);
   return (
     <form
-      class="rec-form draft-form"
+      class="draft"
       onSubmit={(e) => {
         e.preventDefault();
         if (valid) onSave(d);
       }}
       onKeyDown={(e) => e.key === "Escape" && onCancel()}
     >
-      <div class="rec-row2">
-        <div class="seg">
-          {(["actual", "plan"] as const).map((k) => (
-            <button type="button" key={k} class={`seg-btn${d.kind === k ? " on" : ""}`} onClick={() => set({ kind: k })}>
-              {k === "actual" ? "実績" : "予定"}
-            </button>
-          ))}
-        </div>
+      <input class="draft-title" placeholder={d.kind === "plan" ? "予定" : "作業名"} value={d.title} onInput={(e) => set({ title: e.currentTarget.value })} autoFocus />
+      <div class="draft-row">
+        <TimeInput value={d.start} onChange={(v) => set({ start: v })} />
+        <span class="draft-sep">–</span>
+        <TimeInput value={d.end} onChange={(v) => set({ end: v })} />
+        {d.kind === "actual" && (
+          <button type="button" class={`draft-chip${d.meeting ? " on" : ""}`} onClick={() => set({ meeting: !d.meeting })}>
+            会議
+          </button>
+        )}
       </div>
-      <div class="rec-row2">
-        <input type="time" step={300} class="draft-time" value={d.start} onInput={(e) => set({ start: e.currentTarget.value })} />
-        <span class="draft-sep">〜</span>
-        <input type="time" step={300} class="draft-time" value={d.end} onInput={(e) => set({ end: e.currentTarget.value })} />
-      </div>
-      <input placeholder={d.kind === "plan" ? "予定の名前" : "作業名"} value={d.title} onInput={(e) => set({ title: e.currentTarget.value })} autoFocus />
       {d.kind === "actual" && (
-        <>
-          <div class="rec-row2">
-            <div class="seg">
-              {(["作業", "会議"] as const).map((k) => (
-                <button type="button" key={k} class={`seg-btn${d.meeting === (k === "会議") ? " on" : ""}`} onClick={() => set({ meeting: k === "会議" })}>
-                  {k}
-                </button>
-              ))}
-            </div>
-            <select class="rec-select" value={d.related} onChange={(e) => set({ related: e.currentTarget.value })}>
-              <option value="">関連: なし</option>
-              {options.map((o) => (
-                <option value={o.path} key={o.path}>
-                  関連: {o.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <input placeholder="進捗" value={d.progress} onInput={(e) => set({ progress: e.currentTarget.value })} />
-        </>
+        <select class="draft-select" value={d.related} onChange={(e) => set({ related: e.currentTarget.value })}>
+          <option value="">関連なし</option>
+          {options.map((o) => (
+            <option value={o.path} key={o.path}>
+              {o.label}
+            </option>
+          ))}
+        </select>
       )}
-      <div class="rec-btns">
-        <button type="button" class="btn" onClick={onCancel}>
+      <div class="draft-btns">
+        <button type="button" class="btn small" onClick={onCancel}>
           やめる
         </button>
-        <button type="submit" class="btn pri" disabled={busy || !valid}>
+        <button type="submit" class="btn small pri" disabled={busy || !valid}>
           入れる
         </button>
       </div>
     </form>
+  );
+}
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** 時刻の入力（HH:MM）。「930」「9:30」も読み、外れたら HH:MM にそろえる */
+function TimeInput({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  const commit = () => {
+    const m = /^(\d{1,2})[:：]?(\d{2})$/.exec(text.trim());
+    const v = m && +m[1] < 24 && +m[2] < 60 ? `${m[1].padStart(2, "0")}:${m[2]}` : value;
+    setText(v);
+    if (v !== value) onChange(v);
+  };
+  return (
+    <input
+      class="draft-time"
+      inputMode="numeric"
+      maxLength={5}
+      value={text}
+      onInput={(e) => setText(e.currentTarget.value)}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === "Enter" && commit()}
+    />
   );
 }
