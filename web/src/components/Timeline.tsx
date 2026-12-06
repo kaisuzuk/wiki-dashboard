@@ -23,6 +23,8 @@ type Props = {
   /** 空いているところをドラッグかダブルクリックした（その時間で入れる） */
   onCreate: (kind: Kind, start: number, end?: number) => void;
   onRetime: (b: LogBlock, start: string, end: string | null) => Promise<unknown>;
+  /** 予定の Teams 会議のリンク（Outlook から取り込んだ今日の予定だけ） */
+  teams?: (p: PlanItem) => string | undefined;
   /** 入れようとしている時間（タイムラインの上にその場で出す） */
   draft?: { kind: Kind; start: string; end: string } | null;
   /** 入れる欄（draft の時間のすぐ下に重ねて出す。タイムラインは動かさない） */
@@ -119,7 +121,7 @@ const area = (kind: Kind) => ({ left: `var(--${kind}-left)`, width: `var(--${kin
 export const same = (s: Sel | null, kind: Sel["kind"], x: { start: string; end: string | null; title: string }) =>
   !!s && s.kind === kind && s.start === x.start && s.end === x.end && s.title === x.title;
 
-export function Timeline({ plan, blocks, now, isToday, busy, ready, selected, onSelect, cursor, onCursor, onCopyDrag, onCreate, onRetime, draft, editor }: Props) {
+export function Timeline({ plan, blocks, now, isToday, busy, ready, selected, onSelect, cursor, onCursor, onCopyDrag, onCreate, onRetime, teams, draft, editor }: Props) {
   const [drag, setDrag] = useState<Drag | null>(null);
   const [pick, setPick] = useState<Pick | null>(null);
   const [saving, setSaving] = useState<{ key: number; start: number; end: number | null } | null>(null);
@@ -306,8 +308,10 @@ export function Timeline({ plan, blocks, now, isToday, busy, ready, selected, on
         {shownPlan.map((p, i) => {
           const g = geo.get(p)!;
           const one = g.h < ONE_LINE;
+          const link = teams?.(p);
           return (
-            <button
+            <div
+              role="button"
               key={`p${i}`}
               class={`sched-item plan${over.has(p) ? " over" : ""}${isToday && toMin(p.end ?? p.start) <= nowMin ? " past" : ""}${one ? " one" : ""}${same(selected, "plan", p) ? " selected" : ""}`}
               style={place("plan", g.top, g.h, lane.get(p), pad.get(p))}
@@ -315,7 +319,20 @@ export function Timeline({ plan, blocks, now, isToday, busy, ready, selected, on
               onClick={() => onSelect({ kind: "plan", start: p.start, end: p.end, title: p.title })}
             >
               <span class="sched-title">{p.title}</span>
-            </button>
+              {link && (
+                <a
+                  class="sched-teams"
+                  href={link}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Teams 会議を開く"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  T
+                </a>
+              )}
+            </div>
           );
         })}
 

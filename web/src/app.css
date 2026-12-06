@@ -228,6 +228,9 @@ body.resizing-x iframe, body.resizing-x .xterm { pointer-events: none; }
 .sched-item.actual.saving { opacity: 0.6; }
 .sched-item.actual:hover { filter: brightness(0.97); }
 .sched-item.plan { background: #fff; box-shadow: inset 0 0 0 1px #d5dbe6; cursor: pointer; }
+.sched-teams { position: absolute; top: 3px; right: 3px; width: 16px; height: 16px; border-radius: 4px; background: var(--accent); color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; text-decoration: none; cursor: pointer; }
+.sched-teams:hover { filter: brightness(1.15); }
+.sched-item.plan:has(.sched-teams) .sched-title { padding-right: 16px; }
 .sched-item.plan::before { background: #9aa5b8; }
 .sched-item.plan:hover { box-shadow: inset 0 0 0 1px var(--accent); background: #f5f8ff; }
 .sched-item.plan.past { opacity: 0.55; }

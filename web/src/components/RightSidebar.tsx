@@ -365,6 +365,7 @@ export function RightSidebar({ onOpen, onOpenAi, activePath }: Props) {
             onCopyDrag={copyDrag}
             onCreate={(k, m, e) => (setSelected(null), setCursor(null), setDraft(blank(k, m, e)))}
             onRetime={retimeBlock}
+            teams={(p) => (offset === 0 ? outlook?.events.find((e) => e.start === p.start && e.title === p.title)?.teams : undefined) ?? undefined}
             draft={draft}
             editor={draft && <DraftForm draft={draft} options={relatedOptions} busy={busy} onChange={setDraft} onSave={save} onCancel={() => setDraft(null)} />}
           />
