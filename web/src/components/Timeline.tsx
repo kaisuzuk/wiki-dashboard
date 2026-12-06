@@ -138,7 +138,7 @@ export function Timeline({ view, plan, blocks, now, isToday, busy, ready, onPick
   const isEmpty = (t: EventTarget | null) => !(t as HTMLElement).closest(".sched-item, .sched-editor");
   const pickDown = (e: PointerEvent) => {
     if (!isEmpty(e.target) || e.button !== 0) return;
-    const m = Math.floor(minuteAt(e.clientY) / 15) * 15;
+    const m = Math.floor(minuteAt(e.clientY) / STEP) * STEP;
     setPick({ m0: m, m1: m });
   };
   const pickMove = (e: PointerEvent) => {
@@ -167,13 +167,24 @@ export function Timeline({ view, plan, blocks, now, isToday, busy, ready, onPick
     const e = p.end ? toMin(p.end) : s + 30;
     geo.set(p, { top: y(s), h: Math.max((e - s) * PX, MIN_H) });
   }
-  const lane = lanes([...geo.keys()], (t) => geo.get(t)!.top, (t) => geo.get(t)!.top + geo.get(t)!.h);
+  // ドラッグ中のブロックは列の割り当てから外し、幅いっぱいで上に重ねる（ほかのブロックが動かないように）
+  const dragging = drag?.moved ? shownBlocks.find((x) => x.line === drag.key) : undefined;
+  const lane = lanes([...geo.keys()].filter((t) => t !== dragging), (t) => geo.get(t)!.top, (t) => geo.get(t)!.top + geo.get(t)!.h);
 
   const ghost = pick
     ? { s: Math.min(pick.m0, pick.m1), e: Math.max(pick.m0, pick.m1, Math.min(pick.m0, pick.m1) + 15) }
     : draft
       ? { s: toMin(draft.start), e: Math.max(toMin(draft.end), toMin(draft.start) + STEP) }
       : null;
+  // ドラッグ中の時間：離したときの開始・終了を、目盛りの線と時刻で示す
+  const live = (() => {
+    if (pick && pick.m1 !== pick.m0) return { s: Math.min(pick.m0, pick.m1), e: Math.max(pick.m0, pick.m1) };
+    const b = dragging;
+    if (!b) return null;
+    const v = span(b, b.line);
+    return { s: v.start, e: v.end };
+  })();
+  const len = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}時間${m % 60 ? `${m % 60}分` : ""}` : `${m}分`);
   const editorTop = draft && ghost ? (y(ghost.e) + 6 + EDITOR_H > height ? Math.max(0, y(ghost.s) - EDITOR_H - 6) : y(ghost.e) + 6) : 0;
 
   return (
@@ -245,10 +256,25 @@ export function Timeline({ view, plan, blocks, now, isToday, busy, ready, onPick
 
         {ghost && (
           <div class="sched-ghost" style={{ top: `${y(ghost.s)}px`, height: `${(ghost.e - ghost.s) * PX}px` }}>
-            <span>
+            <span hidden={!!live}>
               {fromMin(ghost.s)}〜{fromMin(ghost.e)}
             </span>
           </div>
+        )}
+        {live && (
+          <>
+            <div class="sched-guide" style={{ top: `${y(live.s)}px` }}>
+              <span>{fromMin(live.s)}</span>
+            </div>
+            {live.e !== null && (
+              <div class="sched-guide" style={{ top: `${y(live.e)}px` }}>
+                <span>{fromMin(live.e)}</span>
+              </div>
+            )}
+            <div class="sched-tip" style={{ top: `${Math.max(0, y(live.s) - 26)}px` }}>
+              {fromMin(live.s)}〜{live.e === null ? "" : `${fromMin(live.e)}（${len(live.e - live.s)}）`}
+            </div>
+          </>
         )}
         {draft && editor && (
           <div class="sched-editor" style={{ top: `${editorTop}px` }} onPointerDown={(e) => e.stopPropagation()} onDblClick={(e) => e.stopPropagation()}>
