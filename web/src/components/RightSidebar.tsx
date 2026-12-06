@@ -13,6 +13,8 @@ import {
   parsePlan,
   relatedLink,
   relatedPath,
+  removeEntry,
+  removePlan,
   retime,
   running,
   startEntry,
@@ -20,11 +22,10 @@ import {
   toMin,
   ymd,
   type LogBlock,
-  type PlanItem,
   type StartInput,
 } from "../worklog";
 import { OutlookPanel } from "./OutlookPanel";
-import { Timeline } from "./Timeline";
+import { same, Timeline, type Sel } from "./Timeline";
 
 type Props = { onClose: () => void; onOpen: (path: string) => void; activePath: string | null };
 /** あとから入れる1件（実績か予定） */
@@ -32,6 +33,10 @@ export type Draft = { kind: "actual" | "plan"; start: string; end: string; title
 type Paused = StartInput & { at: string };
 type Ending = { pause: boolean; progress: string; remaining: string };
 type Option = { path: string; label: string };
+/** コピーした1件（Ctrl+C）。関連はノートのパス */
+type Clip = { kind: "actual" | "plan"; start: number; len: number; title: string; meeting: boolean; related: string };
+/** 取り消せる変更（Ctrl+Z）：書く前の本文と、書いたあとの hash */
+type Undo = { path: string; before: string; hash: string };
 
 const PAUSED_KEY = "wikidash.paused";
 const TEMPLATE = "_templates/daily.md";
@@ -86,6 +91,10 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [selected, setSelected] = useState<Sel | null>(null);
+  const [cursor, setCursor] = useState<number | null>(null);
+  const [clip, setClip] = useState<Clip | null>(null);
+  const [undos, setUndos] = useState<Undo[]>([]);
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 30_000);
@@ -103,6 +112,8 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
   };
 
   useEffect(() => {
+    setSelected(null);
+    setCursor(null);
     setLoaded(false);
     load();
     return events.on((ev) => {
@@ -119,7 +130,7 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
   }, [paused]);
 
   /** 最新の Daily に変更をかけて保存する。ほかで変わっていたら読み直してかけ直す。 */
-  const mutate = async (target: string, change: (text: string) => string) => {
+  const mutate = async (target: string, change: (text: string) => string, undoable = false) => {
     setBusy(true);
     setError(null);
     try {
@@ -134,6 +145,7 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
         try {
           const r = await api.write(target, text, base);
           const f = { path: target, text, hash: r.hash, mtime: r.mtime };
+          if (undoable && base) setUndos((u) => [...u.slice(-29), { path: target, before: cur!.text, hash: r.hash }]);
           if (target === path) setToday(f);
           else setViewed(f);
           return true;
@@ -183,6 +195,7 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
     const rel = d.related ? relatedLink(viewPath, d.related) : null;
     const ok = await mutate(viewPath, (t) =>
       d.kind === "plan" ? addPlan(t, d.start, d.end, d.title) : addEntry(t, { start: d.start, end: d.end, title: d.title, meeting: d.meeting, related: rel, progress: d.progress }),
+      true,
     );
     if (ok) setDraft(null);
   };
@@ -195,13 +208,87 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
     related: relatable(activePath) ? activePath : "",
     progress: "",
   });
-  /** 予定を押したら、同じ時刻と名前で実績に入れる準備をする（会議として） */
-  const copyPlan = (p: PlanItem) => (setView("actual"), setDraft({ ...blank(toMin(p.start), p.end ? toMin(p.end) : toMin(p.start) + 30), kind: "actual", title: p.title, meeting: true }));
-  /** 実績をダブルクリックしたら、同じ内容をそのブロックのすぐ後ろに入れる準備をする */
-  const copyBlock = (b: LogBlock) => {
-    const s = b.end ? toMin(b.end) : toMin(b.start);
-    const len = b.end ? toMin(b.end) - toMin(b.start) : 30;
-    setDraft({ ...blank(s, s + Math.max(5, len)), kind: "actual", title: baseTitle(b.title), meeting: b.meeting, related: relatedPath(b.related, viewPath) ?? "" });
+  /** 1件を、表示している日の実績か予定に入れる（貼り付け・複製のドラッグ）。入れたものを選ぶ */
+  const put = async (kind: "actual" | "plan", c: Omit<Clip, "kind">, start: number) => {
+    const s = fromMin(start);
+    const e = fromMin(Math.min(start + c.len, 24 * 60 - 1));
+    if (toMin(e) <= toMin(s)) return;
+    const rel = c.related ? relatedLink(viewPath, c.related) : null;
+    const ok = await mutate(
+      viewPath,
+      (t) => (kind === "plan" ? addPlan(t, s, e, c.title) : addEntry(t, { start: s, end: e, title: c.title, meeting: c.meeting, related: rel })),
+      true,
+    );
+    if (ok) {
+      setSelected({ kind, start: s, end: e, title: c.title.replace(/\s+/g, " ").trim() });
+      setCursor(null);
+    }
+  };
+  const copyDrag = (b: LogBlock, s: string, e: string) =>
+    put("actual", { start: toMin(b.start), len: toMin(e) - toMin(s), title: baseTitle(b.title), meeting: b.meeting, related: relatedPath(b.related, viewPath) ?? "" }, toMin(s));
+
+  /** 選んでいるものをコピーする。予定は会議として実績に貼る */
+  const copySelected = () => {
+    if (!selected) return false;
+    const s = toMin(selected.start);
+    if (selected.kind === "plan") {
+      const p = plan.find((x) => same(selected, "plan", x));
+      if (!p) return false;
+      setClip({ kind: "plan", start: s, len: p.end ? toMin(p.end) - s : 30, title: p.title, meeting: true, related: "" });
+    } else {
+      const b = blocks.find((x) => same(selected, "actual", x));
+      if (!b) return false;
+      const end = b.end ? toMin(b.end) : offset === 0 ? Math.max(nowMin, s + 5) : s + 30;
+      setClip({ kind: "actual", start: s, len: end - s, title: baseTitle(b.title), meeting: b.meeting, related: relatedPath(b.related, viewPath) ?? "" });
+    }
+    return true;
+  };
+  /** 貼る：空いているところを押した時刻に。押していなければコピーしたものと同じ時刻に */
+  const paste = () => {
+    if (!clip || busy) return false;
+    put(view, clip, cursor ?? clip.start);
+    return true;
+  };
+  const removeSelected = async () => {
+    if (!selected || busy) return false;
+    const sel = selected;
+    if (await mutate(viewPath, (t) => (sel.kind === "plan" ? removePlan(t, sel) : removeEntry(t, sel)), true)) setSelected(null);
+    return true;
+  };
+  /** 取り消す：最後の変更の前の本文に戻す（そのあとほかで変わっていたら戻さない） */
+  const undo = async () => {
+    const u = undos[undos.length - 1];
+    if (!u || busy) return false;
+    setUndos((x) => x.slice(0, -1));
+    const cur = await api.readOrNull(u.path).catch(() => null);
+    if (!cur || cur.hash !== u.hash) {
+      setError("ほかで変わったので取り消せませんでした");
+      return true;
+    }
+    await mutate(u.path, () => u.before);
+    setSelected(null);
+    return true;
+  };
+  const onKey = (e: KeyboardEvent) => {
+    const t = e.target as HTMLElement;
+    if (t.closest("input, textarea, select, [contenteditable]")) return;
+    const mod = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
+    let done = false;
+    if (mod && k === "c") done = copySelected();
+    else if (mod && k === "v") done = paste();
+    else if (mod && k === "z" && !e.shiftKey) {
+      undo();
+      done = undos.length > 0;
+    } else if (!mod && (e.key === "Delete" || e.key === "Backspace")) {
+      removeSelected();
+      done = !!selected;
+    } else if (e.key === "Escape" && (selected || cursor !== null)) {
+      setSelected(null);
+      setCursor(null);
+      done = true;
+    }
+    if (done) e.preventDefault();
   };
 
   const finish = async (e: Ending) => {
@@ -215,7 +302,11 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
     }
   };
 
-  const retimeBlock = (b: LogBlock, s: string, e: string | null) => mutate(viewPath, (t) => retime(t, b, s, e));
+  const retimeBlock = async (b: LogBlock, s: string, e: string | null) => {
+    const ok = await mutate(viewPath, (t) => retime(t, b, s, e), true);
+    if (ok && same(selected, "actual", b)) setSelected({ kind: "actual", start: s, end: e, title: b.title });
+    return ok;
+  };
 
   const nowMin = now.getHours() * 60 + now.getMinutes();
   const elapsed = current ? Math.max(0, nowMin - toMin(current.start)) : 0;
@@ -228,7 +319,7 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
   const relatedOptions = [...extra.map((p) => ({ path: p, label: label(p) })), ...options];
 
   return (
-    <aside class="right">
+    <aside class="right" onKeyDown={onKey}>
       <div class="right-head">
         <span class="pane-title">今日の時間</span>
         <span class="fill" />
@@ -355,9 +446,12 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
           isToday={offset === 0}
           busy={busy}
           ready={loaded}
-          onPickPlan={copyPlan}
-          onCopyBlock={copyBlock}
-          onCreate={(m, e) => setDraft(blank(m, e))}
+          selected={selected && selected.kind === view ? selected : null}
+          onSelect={(s) => (setSelected(s), setCursor(null), setDraft(null))}
+          cursor={cursor}
+          onCursor={setCursor}
+          onCopyDrag={copyDrag}
+          onCreate={(m, e) => (setSelected(null), setCursor(null), setDraft(blank(m, e)))}
           onRetime={retimeBlock}
           draft={draft && draft.kind === view ? draft : null}
           editor={draft && <DraftForm draft={draft} options={relatedOptions} busy={busy} onChange={setDraft} onSave={save} onCancel={() => setDraft(null)} />}

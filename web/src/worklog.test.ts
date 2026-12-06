@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addEntry, addPlan, relatedPath, baseTitle, dailyPath, isoWeek, newDaily, parseLog, parsePlan, relatedLink, retime, running, startEntry, stopEntry } from "./worklog";
+import { addEntry, addPlan, relatedPath, baseTitle, dailyPath, isoWeek, newDaily, parseLog, parsePlan, relatedLink, removeEntry, removePlan, retime, running, startEntry, stopEntry } from "./worklog";
 
 const DAILY = `# 2026-12-04
 
@@ -188,5 +188,19 @@ describe("関連のリンク", () => {
     expect(relatedPath(relatedLink(from, "3_tasks/検索APIの改修.md"), from)).toBe("3_tasks/検索APIの改修.md");
     expect(relatedPath(relatedLink(from, "2_projects/サンプル 案件/README.md"), from)).toBe("2_projects/サンプル 案件/README.md");
     expect(relatedPath("なし", from)).toBeNull();
+  });
+});
+
+describe("消す", () => {
+  const text = "# d\n\n## 予定\n\n- 09:00〜09:30 朝会\n- 10:00〜11:00 定例 （Outlook）\n\n## 作業ログ\n\n### 09:00〜09:30 朝会\n\n- 種別: 会議\n- 関連: なし\n\n### 09:30〜10:00 メール\n\n- 関連: なし\n\n## 下書き\n";
+  it("時間ブロックを消す", () => {
+    const t = removeEntry(text, { start: "09:00", end: "09:30", title: "朝会" });
+    expect(parseLog(t).map((b) => b.title)).toEqual(["メール"]);
+    expect(t).toContain("## 作業ログ\n\n### 09:30〜10:00 メール");
+  });
+  it("予定の行を消す（Outlook の行も）", () => {
+    const t = removePlan(text, { start: "10:00", end: "11:00", title: "定例" });
+    expect(parsePlan(t).map((p) => p.title)).toEqual(["朝会"]);
+    expect(() => removePlan(text, { start: "08:00", end: "09:00", title: "なし" })).toThrow();
   });
 });

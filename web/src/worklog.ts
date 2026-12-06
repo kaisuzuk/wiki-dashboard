@@ -288,3 +288,28 @@ export function retime(text: string, target: { start: string; end: string | null
   lines[b.line] = `### ${start}〜${end ?? ""} ${b.title}`;
   return lines.join("\n");
 }
+
+/** 時間ブロックを消す（見出しから次の見出しの前まで）。ブロックは開始・終了・作業名で探す。 */
+export function removeEntry(text: string, target: { start: string; end: string | null; title: string }): string {
+  const b = parseLog(text).find((x) => x.start === target.start && x.end === target.end && x.title === target.title);
+  if (!b) throw new Error("ブロックが見つかりません");
+  const lines = text.split("\n");
+  lines.splice(b.line, b.endLine - b.line);
+  return lines.join("\n");
+}
+
+/** 「## 予定」の行を消す。開始・終了・タイトルで探す。 */
+export function removePlan(text: string, target: { start: string; end: string | null; title: string }): string {
+  const lines = text.split("\n");
+  const at = lines.findIndex((l) => l.trim() === "## 予定");
+  for (let i = at + 1; at >= 0 && i < lines.length && !/^## /.test(lines[i]); i++) {
+    const m = PLAN_LINE.exec(lines[i]);
+    if (!m) continue;
+    const t = (v: string) => fromMin(toMin(v.replace("：", ":")));
+    if (t(m[1]) === target.start && (m[2] ? t(m[2]) : null) === target.end && m[3].replace(OUTLOOK, "") === target.title) {
+      lines.splice(i, 1);
+      return lines.join("\n");
+    }
+  }
+  throw new Error("予定が見つかりません");
+}

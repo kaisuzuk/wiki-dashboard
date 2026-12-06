@@ -191,6 +191,11 @@ body.resizing-x iframe, body.resizing-x .xterm { pointer-events: none; }
 .sched-guide { position: absolute; z-index: 6; left: 0; right: 0; border-top: 1.5px solid var(--accent); pointer-events: none; }
 .sched-guide span { position: absolute; left: 0; top: -9px; width: calc(var(--gutter) - 6px); text-align: center; background: var(--accent); color: #fff; border-radius: 4px; font-size: 11px; font-weight: 700; line-height: 17px; font-variant-numeric: tabular-nums; }
 .sched-tip { position: absolute; z-index: 7; right: 4px; padding: 2px 8px; border-radius: 6px; background: var(--navy); color: #fff; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; box-shadow: 0 4px 10px rgba(20, 33, 61, 0.25); }
+.sched:focus { outline: none; }
+.sched-item.selected { box-shadow: 0 0 0 2px var(--accent); z-index: 4; }
+.sched-item.copy { opacity: 0.85; pointer-events: none; z-index: 6; }
+.sched-cursor { position: absolute; z-index: 3; left: var(--gutter); right: 0; border-top: 2px dashed var(--accent); pointer-events: none; }
+.sched-cursor span { position: absolute; left: calc(-1 * var(--gutter)); top: -9px; width: calc(var(--gutter) - 6px); text-align: center; color: var(--accent); font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .sched-editor { position: absolute; z-index: 5; left: var(--gutter); right: 0; cursor: default; }
 .sched-now { position: absolute; left: calc(var(--gutter) - 4px); right: 0; border-top: 2px solid var(--warn); z-index: 3; pointer-events: none; }
 .sched-now::before { content: ""; position: absolute; left: -3px; top: -5px; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }

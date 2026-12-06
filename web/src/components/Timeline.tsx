@@ -10,10 +10,14 @@ type Props = {
   isToday: boolean;
   busy: boolean;
   ready: boolean;
-  /** 予定を押した（実績に入れる） */
-  onPickPlan: (p: PlanItem) => void;
-  /** 実績をダブルクリックした（同じ内容をすぐ後ろに入れる） */
-  onCopyBlock: (b: LogBlock) => void;
+  /** 選んでいるブロック（押すと選ぶ。Ctrl+C・Delete の対象） */
+  selected: Sel | null;
+  onSelect: (s: Sel | null) => void;
+  /** 空いているところを押した時刻（Ctrl+V で貼る位置） */
+  cursor: number | null;
+  onCursor: (m: number | null) => void;
+  /** Ctrl・Option・⌘ を押しながらドラッグした（元を残して、その時間に複製する） */
+  onCopyDrag: (b: LogBlock, start: string, end: string) => void;
   /** 空いているところをドラッグかダブルクリックした（その時間で入れる） */
   onCreate: (start: number, end?: number) => void;
   onRetime: (b: LogBlock, start: string, end: string | null) => Promise<unknown>;
@@ -22,8 +26,9 @@ type Props = {
   /** 入れる欄（draft の時間のすぐ下に重ねて出す。タイムラインは動かさない） */
   editor?: ComponentChildren;
 };
+export type Sel = { kind: "actual" | "plan"; start: string; end: string | null; title: string };
 type Mode = "move" | "start" | "end";
-type Drag = { key: number; mode: Mode; y0: number; delta: number; moved: boolean };
+type Drag = { key: number; mode: Mode; y0: number; delta: number; moved: boolean; copy: boolean };
 type Pick = { m0: number; m1: number };
 type Lane = { col: number; cols: number };
 
@@ -68,7 +73,10 @@ const place = (top: number, h: number, l?: Lane) => ({
 });
 
 /** 予定と実績のタイムライン（F-39）。実績は上下の端と本体をドラッグして5分単位で調整する。空いているところをドラッグかダブルクリックすると、その時間で入れる欄が出る。 */
-export function Timeline({ view, plan, blocks, now, isToday, busy, ready, onPickPlan, onCopyBlock, onCreate, onRetime, draft, editor }: Props) {
+export const same = (s: Sel | null, kind: Sel["kind"], x: { start: string; end: string | null; title: string }) =>
+  !!s && s.kind === kind && s.start === x.start && s.end === x.end && s.title === x.title;
+
+export function Timeline({ view, plan, blocks, now, isToday, busy, ready, selected, onSelect, cursor, onCursor, onCopyDrag, onCreate, onRetime, draft, editor }: Props) {
   const [drag, setDrag] = useState<Drag | null>(null);
   const [pick, setPick] = useState<Pick | null>(null);
   const [saving, setSaving] = useState<{ key: number; start: number; end: number | null } | null>(null);
@@ -97,7 +105,7 @@ export function Timeline({ view, plan, blocks, now, isToday, busy, ready, onPick
     if (saving?.key === key) return saving;
     const s = toMin(b.start);
     const e = b.end === null ? null : toMin(b.end);
-    if (drag?.key !== key || !drag.moved) return { start: s, end: e };
+    if (drag?.key !== key || !drag.moved || drag.copy) return { start: s, end: e };
     const d = drag.delta;
     if (e === null) return { start: Math.min(snap(s + d), nowMin), end: null }; // 記録中は開始だけ
     if (drag.mode === "move") {
@@ -108,23 +116,40 @@ export function Timeline({ view, plan, blocks, now, isToday, busy, ready, onPick
     return { start: s, end: Math.max(snap(e + d), s + STEP) };
   };
 
-  const down = (e: PointerEvent, key: number, mode: Mode) => {
-    if (busy || saving) return;
+  const down = (e: PointerEvent, b: LogBlock, mode: Mode) => {
+    if (busy || saving || e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
+    box.current?.focus({ preventScroll: true });
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    setDrag({ key, mode, y0: e.clientY, delta: 0, moved: false });
+    const copy = mode === "move" && b.end !== null && (e.altKey || e.ctrlKey || e.metaKey);
+    setDrag({ key: b.line, mode, y0: e.clientY, delta: 0, moved: false, copy });
   };
   const move = (e: PointerEvent) => {
     if (!drag) return;
     const dy = e.clientY - drag.y0;
     setDrag({ ...drag, delta: dy / PX, moved: drag.moved || Math.abs(dy) >= 3 });
   };
+  /** 複製のドラッグで置こうとしている時間 */
+  const copySpan = (b: LogBlock) => {
+    if (!drag?.copy || !drag.moved || drag.key !== b.line || b.end === null) return null;
+    const s = toMin(b.start);
+    const ns = snap(s + drag.delta);
+    return { start: ns, end: ns + (toMin(b.end) - s) };
+  };
   const up = async (b: LogBlock, key: number) => {
     if (!drag) return;
     const next = span(b, key);
+    const copied = copySpan(b);
     setDrag(null);
-    if (!drag.moved) return;
+    if (!drag.moved) {
+      onSelect({ kind: "actual", start: b.start, end: b.end, title: b.title });
+      return;
+    }
+    if (copied) {
+      onCopyDrag(b, fromMin(copied.start), fromMin(copied.end));
+      return;
+    }
     const start = fromMin(next.start);
     const end = next.end === null ? null : fromMin(next.end);
     if (start === b.start && end === b.end) return;
@@ -138,6 +163,7 @@ export function Timeline({ view, plan, blocks, now, isToday, busy, ready, onPick
   const isEmpty = (t: EventTarget | null) => !(t as HTMLElement).closest(".sched-item, .sched-editor");
   const pickDown = (e: PointerEvent) => {
     if (!isEmpty(e.target) || e.button !== 0) return;
+    box.current?.focus({ preventScroll: true });
     const m = Math.floor(minuteAt(e.clientY) / STEP) * STEP;
     setPick({ m0: m, m1: m });
   };
@@ -152,6 +178,10 @@ export function Timeline({ view, plan, blocks, now, isToday, busy, ready, onPick
     const b = Math.max(pick.m0, pick.m1);
     setPick(null);
     if (b - a >= 10) onCreate(a, b);
+    else {
+      onSelect(null);
+      onCursor(Math.floor(pick.m0 / 15) * 15);
+    }
   };
 
   const shownBlocks = view === "actual" ? blocks : [];
@@ -168,7 +198,9 @@ export function Timeline({ view, plan, blocks, now, isToday, busy, ready, onPick
     geo.set(p, { top: y(s), h: Math.max((e - s) * PX, MIN_H) });
   }
   // ドラッグ中のブロックは列の割り当てから外し、幅いっぱいで上に重ねる（ほかのブロックが動かないように）
-  const dragging = drag?.moved ? shownBlocks.find((x) => x.line === drag.key) : undefined;
+  const dragging = drag?.moved && !drag.copy ? shownBlocks.find((x) => x.line === drag.key) : undefined;
+  const copying = drag?.moved && drag.copy ? shownBlocks.find((x) => x.line === drag.key) : undefined;
+  const copied = copying ? copySpan(copying) : null;
   const lane = lanes([...geo.keys()].filter((t) => t !== dragging), (t) => geo.get(t)!.top, (t) => geo.get(t)!.top + geo.get(t)!.h);
 
   const ghost = pick
@@ -179,6 +211,7 @@ export function Timeline({ view, plan, blocks, now, isToday, busy, ready, onPick
   // ドラッグ中の時間：離したときの開始・終了を、目盛りの線と時刻で示す
   const live = (() => {
     if (pick && pick.m1 !== pick.m0) return { s: Math.min(pick.m0, pick.m1), e: Math.max(pick.m0, pick.m1) };
+    if (copied) return { s: copied.start, e: copied.end };
     const b = dragging;
     if (!b) return null;
     const v = span(b, b.line);
@@ -188,7 +221,7 @@ export function Timeline({ view, plan, blocks, now, isToday, busy, ready, onPick
   const editorTop = draft && ghost ? (y(ghost.e) + 6 + EDITOR_H > height ? Math.max(0, y(ghost.s) - EDITOR_H - 6) : y(ghost.e) + 6) : 0;
 
   return (
-    <div class="sched" ref={box}>
+    <div class="sched" ref={box} tabIndex={-1}>
       <div
         class={`sched-body${pick ? " picking" : ""}`}
         ref={body}
@@ -214,10 +247,10 @@ export function Timeline({ view, plan, blocks, now, isToday, busy, ready, onPick
           return (
             <button
               key={`p${i}`}
-              class={`sched-item plan${isToday && toMin(p.end ?? p.start) <= nowMin ? " past" : ""}${one ? " one" : ""}`}
+              class={`sched-item plan${isToday && toMin(p.end ?? p.start) <= nowMin ? " past" : ""}${one ? " one" : ""}${same(selected, "plan", p) ? " selected" : ""}`}
               style={place(g.top, g.h, lane.get(p))}
               title={`${p.start}〜${p.end ?? ""} ${p.title}`}
-              onClick={() => onPickPlan(p)}
+              onClick={() => onSelect({ kind: "plan", start: p.start, end: p.end, title: p.title })}
             >
               <span class="sched-time">{one ? p.start : `${p.start}〜${p.end ?? ""}`}</span>
               <span class="sched-title">{p.title}</span>
@@ -234,26 +267,36 @@ export function Timeline({ view, plan, blocks, now, isToday, busy, ready, onPick
           return (
             <div
               key={`b${key}`}
-              class={`sched-item actual${b.meeting ? " meeting" : ""}${b.end === null ? " running" : ""}${active ? " dragging" : ""}${saving?.key === key ? " saving" : ""}${one ? " one" : ""}`}
+              class={`sched-item actual${b.meeting ? " meeting" : ""}${b.end === null ? " running" : ""}${active ? " dragging" : ""}${saving?.key === key ? " saving" : ""}${one ? " one" : ""}${same(selected, "actual", b) ? " selected" : ""}`}
               style={place(g.top, g.h, lane.get(b))}
               title={`${b.start}〜${b.end ?? ""} ${b.title}\n進捗: ${b.progress || "未記入"}`}
-              onPointerDown={(e) => down(e, key, b.end === null ? "start" : "move")}
+              onPointerDown={(e) => down(e, b, b.end === null ? "start" : "move")}
               onPointerMove={move}
               onPointerUp={() => up(b, key)}
               onPointerCancel={() => setDrag(null)}
-              onDblClick={() => onCopyBlock(b)}
             >
-              <span class="grip top" onPointerDown={(e) => down(e, key, "start")} onPointerMove={move} onPointerUp={() => up(b, key)} />
+              <span class="grip top" onPointerDown={(e) => down(e, b, "start")} onPointerMove={move} onPointerUp={() => up(b, key)} />
               <span class="sched-time">{one ? fromMin(v.start) : `${fromMin(v.start)}〜${v.end === null ? "" : fromMin(v.end)}`}</span>
               <span class="sched-title">
                 {unfilled(b.progress) && b.end !== null && <span class="badge" title="進捗が未記入" />}
                 {b.title}
               </span>
-              {b.end !== null && <span class="grip bottom" onPointerDown={(e) => down(e, key, "end")} onPointerMove={move} onPointerUp={() => up(b, key)} />}
+              {b.end !== null && <span class="grip bottom" onPointerDown={(e) => down(e, b, "end")} onPointerMove={move} onPointerUp={() => up(b, key)} />}
             </div>
           );
         })}
 
+        {copying && copied && (
+          <div class={`sched-item actual dragging copy${copying.meeting ? " meeting" : ""}`} style={place(y(copied.start), Math.max((copied.end - copied.start) * PX, MIN_H))}>
+            <span class="sched-time">{fromMin(copied.start)}〜{fromMin(copied.end)}</span>
+            <span class="sched-title">{copying.title}</span>
+          </div>
+        )}
+        {cursor !== null && !draft && !pick && (
+          <div class="sched-cursor" style={{ top: `${y(cursor)}px` }}>
+            <span>{fromMin(cursor)}</span>
+          </div>
+        )}
         {ghost && (
           <div class="sched-ghost" style={{ top: `${y(ghost.s)}px`, height: `${(ghost.e - ghost.s) * PX}px` }}>
             <span hidden={!!live}>
