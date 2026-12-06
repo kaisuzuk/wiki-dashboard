@@ -208,5 +208,22 @@ def test_repo_changes_since_start(make, repo):
         d = c.get(f"/api/repo/diff?session={cid}&path=src/main.py").json()
         assert d["before"] == "print('hello')\n" and d["after"].endswith("bye')\n")
         assert c.get(f"/api/repo/diff?session={cid}&path=../x").status_code == 400
+        # AI の応答ごとの変更
+        hook = lambda ev: c.post("/api/claude/hook", json={"hook_event_name": ev, "session_id": "z", "child": cid, "cwd": str(repo), "prompt": "直して"}, headers=W)
+        hook("UserPromptSubmit")
+        (repo / "src" / "main.py").write_text("print('hi')\n", encoding="utf-8")
+        hook("Stop")
+        turns = c.get(f"/api/repo/turns?session={cid}").json()["turns"]
+        assert len(turns) == 1 and turns[0]["prompt"] == "直して" and turns[0]["files"][0]["path"] == "src/main.py"
+        d = c.get(f"/api/repo/diff?session={cid}&path=src/main.py&kind=turn&id={turns[0]['id']}").json()
+        assert d["before"].endswith("bye')\n") and d["after"] == "print('hi')\n"
+        # コミット
+        commits = c.get(f"/api/repo/log?session={cid}").json()["commits"]
+        assert commits[0]["message"] == "AI のコミット" and commits[0]["files"] == [{"path": "new.txt", "kind": "added", "added": 1, "removed": 0}]
+        d = c.get(f"/api/repo/diff?session={cid}&path=new.txt&kind=commit&id={commits[0]['sha']}").json()
+        assert d["before"] is None and d["after"] == "new\n"
+        # ファイル履歴
+        h = c.get(f"/api/repo/history?session={cid}&path=src/main.py").json()
+        assert h["start"] == {"added": 1, "removed": 1} and [e["type"] for e in h["entries"]] == ["turn", "commit"]
         # リポジトリのインデックスは変えない
         assert subprocess.run(["git", "-C", str(repo), "diff", "--cached", "--name-only"], capture_output=True, text=True).stdout == ""

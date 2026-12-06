@@ -64,14 +64,19 @@ def base_of(repo: Path, base: str | None) -> str:
 
 def changes(repo: Path, base: str) -> list[dict]:
     """base から今までに変わったファイル（path・kind・added・removed）。"""
-    now = snapshot(repo)
+    return diff_trees(repo, base, snapshot(repo))
+
+
+def diff_trees(repo: Path, base: str, now: str, path: str | None = None) -> list[dict]:
+    """2つの tree（かコミット）の間で変わったファイル（path・kind・added・removed）。"""
+    limit = ["--", path] if path else []
     kinds = {"A": "added", "D": "deleted"}
     out: dict[str, dict] = {}
-    parts = _git(repo, "diff-tree", "-r", "--no-renames", "--name-status", "-z", base, now).split(b"\0")
+    parts = _git(repo, "diff-tree", "-r", "--no-renames", "--name-status", "-z", base, now, *limit).split(b"\0")
     for i in range(0, len(parts) - 1, 2):
         path = parts[i + 1].decode("utf-8", "replace")
         out[path] = {"path": path, "kind": kinds.get(parts[i].decode()[:1], "modified"), "added": 0, "removed": 0}
-    for row in _git(repo, "diff-tree", "-r", "--no-renames", "--numstat", "-z", base, now).split(b"\0"):
+    for row in _git(repo, "diff-tree", "-r", "--no-renames", "--numstat", "-z", base, now, *limit).split(b"\0"):
         cols = row.split(b"\t")
         if len(cols) == 3 and cols[2].decode("utf-8", "replace") in out:
             item = out[cols[2].decode("utf-8", "replace")]
@@ -84,5 +89,38 @@ def show(repo: Path, tree: str, path: str) -> str | None:
     """tree の中のファイルの本文。なければ None。"""
     try:
         return _git(repo, "cat-file", "blob", f"{tree}:{path}").decode("utf-8", "replace")
+    except RepoGitError:
+        return None
+
+
+def log(repo: Path, path: str | None = None, limit: int = 50) -> list[dict]:
+    """コミットの一覧（新しい順）。files は path・kind・added・removed。"""
+    try:
+        _git(repo, "rev-parse", "--verify", "-q", "HEAD")
+    except RepoGitError:
+        return []
+    out = _git(repo, "-c", "core.quotepath=false", "log", f"-n{limit}", "--format=%x1e%H%x1f%ct%x1f%s",
+               "--no-renames", "--numstat", "--summary", *(["--", path] if path else [])).decode("utf-8", "replace")
+    commits = []
+    for rec in out.split("\x1e")[1:]:
+        head, _, rest = rec.partition("\n")
+        sha, ct, subject = (head.split("\x1f") + ["", ""])[:3]
+        files: dict[str, dict] = {}
+        for line in rest.splitlines():
+            cols = line.split("\t")
+            if len(cols) == 3:
+                files[cols[2]] = {"path": cols[2], "kind": "modified",
+                                  "added": int(cols[0]) if cols[0].isdigit() else 0, "removed": int(cols[1]) if cols[1].isdigit() else 0}
+                continue
+            m = line.strip().split(" ", 3)  # " create mode 100644 path" / " delete mode 100644 path"
+            if len(m) == 4 and m[1] == "mode" and m[3] in files:
+                files[m[3]]["kind"] = {"create": "added", "delete": "deleted"}.get(m[0], "modified")
+        commits.append({"sha": sha, "at": int(ct or 0), "message": subject, "files": list(files.values())})
+    return commits
+
+
+def parent_of(repo: Path, sha: str) -> str | None:
+    try:
+        return _git(repo, "rev-parse", "--verify", "-q", f"{sha}^").decode().strip() or None
     except RepoGitError:
         return None

@@ -174,10 +174,13 @@ STEP 0（現行機能の再現）を8つのマイルストーンで作り、旧�
 - 子セッション＝リポジトリで AI と1つの作業をする場所。設定ファイルの `[[repo]]`（`name`・`path`、`id` は省略可）から選び、AI は Wiki のターミナルと同じ定義（`[[terminal]]`、Claude にはフックつき）を作業フォルダーをリポジトリにして起動する。画面から受け取るのはリポジトリと AI の id・作業名・関連だけ。
 - 「＋ 新しい作業」は画面の中のフォーム（作業名・リポジトリ・AI・関連・指示）。「作って始める」でそのタブに切り替わり、ターミナルを開き、作業記録を始める（記録中の作業は同じ時刻で終える）。
 - 子セッションに切り替えると、左はリポジトリのエクスプローラー（読むだけ。隠しファイルと `.git`・`node_modules` などは出さない）、ターミナルはその作業の AI だけ、右の作業記録の入力欄に作業名と関連が入る（記録中の作業はそのまま）。タブを何も開いていないときは概要（リポジトリ・AI・関連、「〇〇と話す」「この作業を閉じる」）。
-- 子の左のアクティビティバーで「エクスプローラー」と「この作業の変更」を切り替える。この作業の変更は、作業を始めたときの作業ツリー（コミットしていない変更も含む）と今を比べたファイルの一覧（＋−の行数。AI のコミットも含む）で、押すと比較タブを開く（Markdown 以外は1行ずつ、ソースで出す）。始めたときの状態は、リポジトリの一時的なインデックスで tree にして `sessions.json` の `base` に持つ（リポジトリのインデックス・ブランチは変えない。`server/wikidash/repo_git.py`）。子の AI の応答の始まりと終わりに読み直す。
+- 子の左は Wiki と同じ形（`web/src/components/RepoPanels.tsx`）。アクティビティバーで「エクスプローラー」と「変更と履歴」を切り替える（リポジトリは読むだけなので、確認・保存・コミットはない）。
+  - エクスプローラー：この作業で変わったファイルに M・A・D、変更を含むフォルダーに •。下に開いているファイルの「ファイル履歴」（この作業の変更・AI の編集・コミットを新しい順に、行数の＋−つき）。
+  - 変更と履歴：「変更」（作業を始めたときの作業ツリーと今を比べたファイル。AI のコミットも含む）、「AI」（子の AI の応答ごとに変わったファイル）、「履歴」（リポジトリのコミット。開いているファイルだけにも絞れる）。押すと比較タブを開く（Markdown 以外は1行ずつ、ソースで出す）。
+  - 始めたときの状態と応答の前後は、リポジトリの一時的なインデックスで tree にする（リポジトリのインデックス・ブランチは変えない。`server/wikidash/repo_git.py`）。始めたときの tree は `sessions.json` の `base`、応答ごとの記録は状態フォルダーの `repo-turns/<子の id>.jsonl`。子の AI の応答の始まりと終わりに読み直す。
 - 一覧は状態フォルダーの `sessions.json`。サーバーを起動し直しても残る（AI は起動し直す）。
 - Copilot CLI の応答も AI の編集と確認待ちに入れる：サーバーが起動時に `~/.copilot/hooks/wikidash.json`（`COPILOT_HOME` があればその下）に UserPromptSubmit・Stop のフックを置く（`[git] copilot_hooks = false` で置かない）。フックの `cwd` が Wiki の外（子セッション）なら Wiki の記録はしない。
-- API：`GET /api/sessions`、`POST /api/sessions`（`{repo, agent, title, related, prompt}`）、`POST /api/sessions/{id}/finish`（`{outcome: done|paused}`）、`DELETE /api/sessions/{id}`、`GET /api/repo/tree?repo=&dir=`、`GET /api/repo/file?repo=&path=`、`GET /api/repo/changes?session=`、`GET /api/repo/diff?session=&path=`。変更通知 `{"type":"repo","session":id}`・`{"type":"sessions","created"?}`・`{"type":"child-done",...}`。
+- API：`GET /api/sessions`、`POST /api/sessions`（`{repo, agent, title, related, prompt}`）、`POST /api/sessions/{id}/finish`（`{outcome: done|paused}`）、`DELETE /api/sessions/{id}`、`GET /api/repo/tree?repo=&dir=`、`GET /api/repo/file?repo=&path=`、`GET /api/repo/changes?session=`、`GET /api/repo/turns?session=`、`GET /api/repo/log?session=&path=`、`GET /api/repo/history?session=&path=`、`GET /api/repo/diff?session=&path=&kind=start|turn|commit&id=`。変更通知 `{"type":"repo","session":id}`・`{"type":"sessions","created"?}`・`{"type":"child-done",...}`。
 
 ### 親から子へ・引き継ぎファイル（S1-3、`server/wikidash/sessions.py`・`server/wikidash/ai_cli.py`・`web/src/recordWork.ts`）
 

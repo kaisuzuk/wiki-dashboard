@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { baseName, parentDir, sessionApi, type Child, type DiffSpec, type Entry, type RepoChanges, type RepoFile, type SessionsInfo } from "../api";
-import { events } from "../events";
-import { FileRow } from "./GitPanel";
+import { KIND } from "./GitPanel";
+import { RepoFileHistory } from "./RepoPanels";
 import { createMarkdown } from "../markdown/blocks";
 import { label, loadOptions } from "./RightSidebar";
 
@@ -203,7 +203,13 @@ export function ChildHome({ child, info, onWiki, onTerminal, onFinish }: {
 }
 
 /** リポジトリのエクスプローラー（読むだけ） */
-export function RepoExplorer({ child, info, activePath, onOpen }: { child: Child; info: SessionsInfo | null; activePath: string | null; onOpen: (p: string) => void }) {
+export function RepoExplorer({ child, info, activePath, activeTab, changes, onOpen, onDiff }: {
+  child: Child; info: SessionsInfo | null; activePath: string | null; activeTab: string | null; changes: RepoChanges | null;
+  onOpen: (p: string) => void; onDiff: (spec: DiffSpec) => void;
+}) {
+  const marks = new Map((changes?.changes ?? []).map((c) => [c.path, c.kind] as const));
+  const dirty = (dir: string) => [...marks.keys()].some((p) => p.startsWith(`${dir}/`));
+  const since = changes?.since === "start" ? "作業を始めてから" : "最後のコミットから";
   const [children, setChildren] = useState<Record<string, Entry[]>>({});
   const [open, setOpen] = useState<Set<string>>(() => new Set([""]));
   const [error, setError] = useState(false);
@@ -242,6 +248,13 @@ export function RepoExplorer({ child, info, activePath, onOpen }: { child: Child
         >
           <span class="tree-twisty">{e.kind === "dir" ? (open.has(e.path) ? "⌄" : "›") : ""}</span>
           <span class="tree-name">{e.name}</span>
+          {e.kind === "dir" && dirty(e.path) && <span class="tree-dot" title="中に変更あり">•</span>}
+          <span class="fill" />
+          {e.kind === "file" && marks.has(e.path) && (
+            <span class={`tree-mark ${marks.get(e.path)}`} title={`${since}の${KIND[marks.get(e.path)!].label}`}>
+              {KIND[marks.get(e.path)!].mark}
+            </span>
+          )}
         </div>
       );
       return e.kind === "dir" && open.has(e.path) ? [row, ...render(e.path, depth + 1)] : [row];
@@ -250,9 +263,10 @@ export function RepoExplorer({ child, info, activePath, onOpen }: { child: Child
   return (
     <div class="explorer">
       <div class="pane-title" title={repoOf(info, child.repo)?.path}>
-        {repoOf(info, child.repo)?.name ?? child.repo}
+        エクスプローラー：{repoOf(info, child.repo)?.name ?? child.repo}
       </div>
       {error ? <p class="g-none">リポジトリのフォルダーを読めません。設定ファイルの [[repo]] の path を確かめてください。</p> : <div class="tree">{render("", 0)}</div>}
+      {activePath && changes?.git && <RepoFileHistory child={child} path={activePath} onDiff={onDiff} active={activeTab} />}
     </div>
   );
 }
@@ -283,56 +297,3 @@ export function RepoView({ repo, path }: { repo: string; path: string }) {
   );
 }
 
-
-/** 子セッションの左「この作業の変更」：作業を始めたときから変わったファイル（AI のコミットも含む）。押すと比較タブを開く。 */
-export function useRepoChanges(child: Child | null): RepoChanges | null {
-  const [data, setData] = useState<RepoChanges | null>(null);
-  useEffect(() => {
-    setData(null);
-    if (!child) return;
-    const load = () => sessionApi.changes(child.id).then(setData, () => undefined);
-    load();
-    const off = events.on((ev) => {
-      if (ev.type === "repo" && ev.session === child.id) load();
-    });
-    const t = setInterval(load, 30000); // AI の外で変わったものも拾う
-    return () => (off(), clearInterval(t));
-  }, [child?.id]);
-  return data;
-}
-
-export function RepoChangesPanel({ child, info, data, onDiff }: { child: Child; info: SessionsInfo | null; data: RepoChanges | null; onDiff: (spec: DiffSpec) => void }) {
-  const list = data?.changes ?? [];
-  return (
-    <div class="explorer git-panel">
-      <div class="pane-title" title={repoOf(info, child.repo)?.path}>
-        この作業の変更
-      </div>
-      <div class="g-list">
-        {data && !data.git && <div class="g-none">このリポジトリは Git で管理されていないため、変更を出せません。</div>}
-        {data?.git && (
-          <>
-            <div class="g-sec" title={data.since === "start" ? "作業を始めたときの状態と今を比べます（AI のコミットも含む）" : "最後のコミットと今を比べます"}>
-              {data.since === "start" ? "作業を始めてから" : "最後のコミットから"} <span class="g-num">{list.length}</span>
-            </div>
-            {list.length === 0 && <div class="g-none">ありません</div>}
-            {list.map((r) => (
-              <FileRow
-                key={r.path}
-                path={r.path}
-                kind={r.kind}
-                extra={
-                  <span class="g-stat">
-                    <span class="add">＋{r.added}</span> <span class="del">−{r.removed}</span>
-                  </span>
-                }
-                onOpen={() => onDiff({ kind: "repo", path: r.path, session: child.id })}
-              />
-            ))}
-          </>
-        )}
-        {!data && <div class="g-none">読み込み中…</div>}
-      </div>
-    </div>
-  );
-}

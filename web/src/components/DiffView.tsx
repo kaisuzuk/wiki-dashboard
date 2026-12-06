@@ -35,6 +35,8 @@ function describe(spec: DiffSpec): { title: string; before: string; after: strin
     case "review":
       return { title: "AI の変更", before: "AI が書き換える前", after: "今のファイル" };
     case "repo":
+      if (spec.from === "turn") return { title: `AI の編集 ${time(spec.at)}`, before: "応答の前", after: "応答の後" };
+      if (spec.from === "commit") return { title: `コミット ${time(spec.at)}${spec.message ? `「${spec.message}」` : ""}`, before: "1つ前のコミット", after: "このコミット" };
       return { title: "この作業の変更", before: "作業を始めたとき", after: "今のファイル" };
   }
 }
@@ -66,7 +68,7 @@ export function DiffView({ spec, onOpen, onReviewed }: Props) {
     });
   const [opened, setOpened] = useState<Set<number>>(new Set());
   const info = describe(spec);
-  const live = spec.kind === "head" || spec.kind === "draft" || spec.kind === "review" || spec.kind === "repo"; // 今の内容と比べるものは、変わったら読み直す
+  const live = spec.kind === "head" || spec.kind === "draft" || spec.kind === "review" || (spec.kind === "repo" && !spec.from); // 今の内容と比べるものは、変わったら読み直す
   const code = spec.kind === "repo" && !/\.(md|markdown)$/i.test(spec.path); // Markdown 以外は1行ずつ、ソースで出す
   const mode = code ? "source" : prefs.mode;
 
@@ -206,7 +208,7 @@ export function DiffView({ spec, onOpen, onReviewed }: Props) {
           <span class="diff-sub">
             {info.before} → {info.after}
           </span>
-          {spec.kind === "claude" && spec.prompt && (
+          {(spec.kind === "claude" || (spec.kind === "repo" && spec.from === "turn")) && spec.prompt && (
             <span class="diff-prompt" title={spec.prompt}>
               指示：{spec.prompt}
             </span>
@@ -313,6 +315,9 @@ function ReviewBar({ spec, isNew, onDone }: { spec: Extract<DiffSpec, { kind: "r
 }
 
 export function diffLabel(spec: DiffSpec): string {
-  const mark = { head: "変更", draft: "未保存", save: "保存", claude: "AI", commit: "履歴", review: "確認", repo: "変更" }[spec.kind];
+  const mark =
+    spec.kind === "repo"
+      ? { turn: "AI", commit: "履歴", start: "変更" }[spec.from ?? "start"]
+      : { head: "変更", draft: "未保存", save: "保存", claude: "AI", commit: "履歴", review: "確認" }[spec.kind];
   return `${mark}：${baseName(spec.path)}`;
 }

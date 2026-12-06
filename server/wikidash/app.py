@@ -240,6 +240,45 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
     if git.exists:
         git.init()  # 除外の設定をそろえる
     claude_turns: dict[str, dict] = {}  # 応答中の Claude Code（session_id → 始まりの tree）
+    child_turns: dict[str, dict] = {}  # 応答中の子セッションの AI（子の id → 始まりの tree）
+    turns_dir = state_dir / "repo-turns"  # 子セッションの AI の応答ごとの変更（<子の id>.jsonl）
+
+    def child_turn_records(cid: str) -> list[dict]:
+        try:
+            lines = (turns_dir / f"{cid}.jsonl").read_bytes().splitlines()
+        except FileNotFoundError:
+            return []
+        out = []
+        for line in reversed(lines[-300:]):
+            try:
+                out.append(orjson.loads(line))
+            except orjson.JSONDecodeError:
+                continue
+        return out
+
+    def child_turn(child, event: str, body: dict) -> None:
+        """子の AI の応答の始まりと終わりにリポジトリを tree にし、変わったファイルを応答ごとに残す。"""
+        repo = sessions.repos.get(child.repo)
+        if repo is None or not repo_git.is_repo(repo.path):
+            return
+        if event == "UserPromptSubmit":
+            prev = child_turns.pop(child.id, None)
+            now = repo_git.snapshot(repo.path)
+            if prev:
+                close_turn(child, prev, now)
+            child_turns[child.id] = {"at": time.time(), "before": now, "prompt": str(body.get("prompt") or "")[:300],
+                                     "agent": "copilot" if body.get("agent") == "copilot" else "claude"}
+        elif event == "Stop" and (turn := child_turns.pop(child.id, None)):
+            close_turn(child, turn, repo_git.snapshot(repo.path))
+
+    def close_turn(child, turn: dict, after: str) -> None:
+        files = repo_git.diff_trees(sessions.repos[child.repo].path, turn["before"], after)
+        if files:
+            rec = {"id": uuid.uuid4().hex[:12], "at": turn["at"], "end": time.time(), "agent": turn["agent"],
+                   "prompt": turn["prompt"], "before": turn["before"], "after": after, "files": files}
+            turns_dir.mkdir(parents=True, exist_ok=True)
+            with (turns_dir / f"{child.id}.jsonl").open("ab") as f:
+                f.write(orjson.dumps(rec) + b"\n")
     review = Review(git)
 
     profiles = config.term_profiles()
@@ -765,15 +804,75 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         rel = request.query_params.get("path", "")
         rs = repo_store(child.repo)
 
-        def run() -> dict:
+        q = request.query_params
+        kind, rid = q.get("kind", "start"), q.get("id", "")
+
+        def run() -> dict | None:
             target = rs.resolve(rel)  # リポジトリの外は読まない
+            if kind == "turn":
+                rec = next((r for r in child_turn_records(child.id) if r.get("id") == rid), None)
+                return {"path": rel, "before": repo_git.show(path, rec["before"], rel), "after": repo_git.show(path, rec["after"], rel)} if rec else None
+            if kind == "commit":
+                if not rid.isalnum():
+                    return None
+                parent = repo_git.parent_of(path, rid)
+                return {"path": rel, "before": repo_git.show(path, parent, rel) if parent else None, "after": repo_git.show(path, rid, rel)}
             after = target.read_text(encoding="utf-8", errors="replace") if target.is_file() else None
             return {"path": rel, "before": repo_git.show(path, repo_git.base_of(path, child.base), rel), "after": after}
 
         try:
-            return JSON(await asyncio.to_thread(run))
+            res = await asyncio.to_thread(run)
         except PathError:
             return err(400, "bad_path")
+        except repo_git.RepoGitError as e:
+            return err(500, "git_error", message=str(e)[:300])
+        return JSON(res) if res is not None else err(404, "not_found")
+
+    async def repo_turns(request: Request) -> Response:
+        """子セッションの AI の応答ごとの変更（新しい順）。"""
+        child, _ = child_repo(request)
+        if child is None:
+            return err(404, "not_found")
+        recs = await asyncio.to_thread(child_turn_records, child.id)
+        return JSON({"turns": [{k: r[k] for k in ("id", "at", "end", "agent", "prompt", "files") if k in r} for r in recs],
+                     "active": int(child.id in child_turns)})
+
+    async def repo_log(request: Request) -> Response:
+        child, path = child_repo(request)
+        if child is None:
+            return err(404, "not_found")
+        try:
+            return JSON({"commits": await asyncio.to_thread(repo_git.log, path, request.query_params.get("path") or None)})
+        except repo_git.RepoGitError as e:
+            return err(500, "git_error", message=str(e)[:300])
+
+    async def repo_history(request: Request) -> Response:
+        """開いているファイルの履歴：この作業の変更・AI の応答・コミット（新しい順）。"""
+        child, path = child_repo(request)
+        rel = request.query_params.get("path", "")
+        if child is None or not rel:
+            return err(404, "not_found")
+
+        def run() -> dict:
+            if not repo_git.is_repo(path):
+                return {"start": None, "entries": []}
+            start = next((c for c in repo_git.changes(path, repo_git.base_of(path, child.base)) if c["path"] == rel), None)
+            entries = []
+            for r in child_turn_records(child.id):
+                f = next((f for f in r.get("files", []) if f.get("path") == rel), None)
+                if f:
+                    entries.append({"type": "turn", "id": r["id"], "at": r["at"], "end": r.get("end"), "prompt": r.get("prompt", ""),
+                                    "agent": r.get("agent", "claude"), "added": f.get("added", 0), "removed": f.get("removed", 0)})
+            for c in repo_git.log(path, rel, 30):
+                f = next((f for f in c["files"] if f["path"] == rel), None)
+                entries.append({"type": "commit", "sha": c["sha"], "at": c["at"], "message": c["message"],
+                                "added": f["added"] if f else 0, "removed": f["removed"] if f else 0})
+            entries.sort(key=lambda e: -(e.get("end") or e["at"]))
+            return {"start": {"added": start["added"], "removed": start["removed"]} if start else None,
+                    "since": "start" if child.base else "head", "entries": entries}
+
+        try:
+            return JSON(await asyncio.to_thread(run))
         except repo_git.RepoGitError as e:
             return err(500, "git_error", message=str(e)[:300])
 
@@ -836,6 +935,10 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         event, sid = body.get("hook_event_name"), str(body.get("session_id") or "")
         child = sessions.get(str(body.get("child") or ""))
         if child is not None:
+            try:
+                await asyncio.to_thread(child_turn, child, event, body)
+            except repo_git.RepoGitError as e:
+                log.warning("子セッションの応答の変更を残せない: %s", e)
             broker.publish({"type": "repo", "session": child.id})  # 子のリポジトリの変更を読み直させる
             if child.state == "reporting" and event == "Stop":
                 message = str(body.get("message") or "").strip()
@@ -940,6 +1043,9 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         Route("/api/repo/file", repo_file, methods=["GET"]),
         Route("/api/repo/changes", repo_changes, methods=["GET"]),
         Route("/api/repo/diff", repo_diff, methods=["GET"]),
+        Route("/api/repo/turns", repo_turns, methods=["GET"]),
+        Route("/api/repo/log", repo_log, methods=["GET"]),
+        Route("/api/repo/history", repo_history, methods=["GET"]),
         Route("/api/review/revert", review_revert, methods=["POST"]),
         WebSocketRoute("/api/terminals/{id}", term_ws),
         Route("/", index),

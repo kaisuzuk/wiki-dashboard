@@ -113,7 +113,7 @@ export type DiffSpec =
   | { kind: "claude"; path: string; id: string; prompt?: string; at?: number }
   | { kind: "draft"; path: string }
   | { kind: "review"; path: string }
-  | { kind: "repo"; path: string; session: string };
+  | { kind: "repo"; path: string; session: string; from?: "turn" | "commit"; id?: string; at?: number; prompt?: string; message?: string };
 export type DiffSource = { path: string; before: string | null; after: string | null };
 
 export const gitApi = {
@@ -130,7 +130,7 @@ export const gitApi = {
   saves: () => fetch("/api/git/saves").then(json<{ saves: SaveRecord[] }>).then((r) => r.saves),
   claude: () => fetch("/api/git/claude").then(json<{ turns: ClaudeTurn[]; active: number }>),
   source: (spec: Exclude<DiffSpec, { kind: "draft" }>) => {
-    if (spec.kind === "repo") return sessionApi.diff(spec.session, spec.path);
+    if (spec.kind === "repo") return sessionApi.diff(spec);
     const q = new URLSearchParams({ kind: spec.kind, path: spec.path });
     if (spec.kind === "commit") q.set("sha", spec.sha);
     if (spec.kind === "save" || spec.kind === "claude") q.set("id", spec.id);
@@ -153,6 +153,16 @@ export type Child = {
 export type RepoInfo = { id: string; name: string; path: string; exists: boolean };
 export type SessionsInfo = { repos: RepoInfo[]; agents: { id: string; name: string }[]; children: Child[] };
 export type RepoChange = { path: string; kind: ChangeKind; added: number; removed: number };
+export type RepoTurn = { id: string; at: number; end: number; agent: "claude" | "copilot"; prompt: string; files: RepoChange[] };
+export type RepoCommit = { sha: string; at: number; message: string; files: RepoChange[] };
+export type RepoHistory = {
+  start: { added: number; removed: number } | null;
+  since?: "start" | "head";
+  entries: (
+    | { type: "turn"; id: string; at: number; end?: number; prompt: string; agent: string; added: number; removed: number }
+    | { type: "commit"; sha: string; at: number; message: string; added: number; removed: number }
+  )[];
+};
 export type RepoChanges = { git: boolean; since: "start" | "head" | null; changes: RepoChange[] };
 export type RepoFile = { path: string; text: string; binary: boolean; size: number; truncated: boolean };
 
@@ -171,8 +181,16 @@ export const sessionApi = {
     fetch(`/api/repo/tree?repo=${encodeURIComponent(repo)}&dir=${encodeURIComponent(dir)}`).then(json<{ entries: Entry[] }>),
   /** この作業で変わったファイル（作業を始めたときから今まで。since が head なら最後のコミットから） */
   changes: (session: string) => fetch(`/api/repo/changes?session=${encodeURIComponent(session)}`).then(json<RepoChanges>),
-  diff: (session: string, path: string) =>
-    fetch(`/api/repo/diff?session=${encodeURIComponent(session)}&path=${encodeURIComponent(path)}`).then(json<DiffSource>),
+  diff: (spec: Extract<DiffSpec, { kind: "repo" }>) => {
+    const q = new URLSearchParams({ session: spec.session, path: spec.path, kind: spec.from ?? "start" });
+    if (spec.id) q.set("id", spec.id);
+    return fetch(`/api/repo/diff?${q}`).then(json<DiffSource>);
+  },
+  turns: (session: string) => fetch(`/api/repo/turns?session=${encodeURIComponent(session)}`).then(json<{ turns: RepoTurn[]; active: number }>),
+  log: (session: string, path?: string) =>
+    fetch(`/api/repo/log?session=${encodeURIComponent(session)}${path ? `&path=${encodeURIComponent(path)}` : ""}`).then(json<{ commits: RepoCommit[] }>).then((r) => r.commits),
+  history: (session: string, path: string) =>
+    fetch(`/api/repo/history?session=${encodeURIComponent(session)}&path=${encodeURIComponent(path)}`).then(json<RepoHistory>),
   file: (repo: string, path: string) => fetch(`/api/repo/file?repo=${encodeURIComponent(repo)}&path=${encodeURIComponent(path)}`).then(json<RepoFile>),
 };
 
