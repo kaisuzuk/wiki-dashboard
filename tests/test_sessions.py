@@ -302,3 +302,41 @@ def test_ai_status_from_hooks(make, wiki):
         a.update("t", {"hook_event_name": "PostToolUse", "tool_name": "TaskCreate", "tool_input": {"subject": "調べる"}, "task_id": "1"})
         a.update("t", {"hook_event_name": "PostToolUse", "tool_name": "TaskUpdate", "tool_input": {"taskId": "1", "status": "completed"}})
         assert a.get("t")["todos"] == [{"id": "1", "content": "調べる", "active": "", "status": "completed"}]
+
+
+def _daily(wiki):
+    import datetime as dt
+    d = dt.date.today()
+    y, w, _ = d.isocalendar()
+    return wiki / "1_daily" / f"{y}-W{w:02d}" / f"{d.isoformat()}.md"
+
+
+def test_server_records_work_without_browser(make, wiki):
+    with make() as c:
+        cid = c.post("/api/sessions", json={"repo": "sample", "agent": "copilot", "title": "ログイン画面の修正", "related": "3_tasks/性能測定.md"}, headers=W).json()["created"]
+        text = _daily(wiki).read_text(encoding="utf-8")
+        assert "〜 ログイン画面の修正\n" in text and "- 関連: [性能測定](../../3_tasks/性能測定.md)" in text
+        c.post(f"/api/sessions/{cid}/finish", json={"outcome": "paused"}, headers=W)
+        text = _daily(wiki).read_text(encoding="utf-8")
+        assert "ログイン画面の修正（中断）" in text and "〜 ログイン画面の修正\n" not in text
+
+
+def test_child_ai_resumes_after_restart(make):
+    with make() as c:
+        cid = c.post("/api/sessions", json={"repo": "sample", "agent": "claude", "title": "x"}, headers=W).json()["created"]
+        c.post("/api/claude/hook", json={"hook_event_name": "UserPromptSubmit", "session_id": "abc-123", "child": cid, "cwd": "/tmp", "prompt": "p"}, headers=W)
+        assert c.app.state.sessions.get(cid).ai_session == "abc-123"
+    with make() as c:
+        s = c.app.state.terms.get(c.app.state.sessions.get(cid).term_id)
+        assert s.once_args == ("--resume", "abc-123")
+
+
+def test_worklog_start_and_stop():
+    from wikidash import worklog
+    t = "# 2026-12-06\n\n## 予定\n\n## 作業ログ\n\n### 09:00〜 朝の作業\n\n- 関連: なし\n- 進捗: 未記入\n- 残課題: 未記入\n\n## 下書き（M365 Copilot日報）\n"
+    t2 = worklog.start_entry(t, "10:15", "調査", None)
+    assert "### 09:00〜10:15 朝の作業" in t2 and "### 10:15〜 調査" in t2
+    assert t2.index("### 10:15〜 調査") < t2.index("## 下書き")
+    assert worklog.stop_entry(t2, "11:00", title="別の作業") == t2  # 記録中が別の作業なら終えない
+    assert "### 10:15〜11:00 調査（中断）" in worklog.stop_entry(t2, "11:00", pause=True, title="調査")
+    assert worklog.related_link("1_daily/2026-W49/2026-12-06.md", "2_projects/案件A/README.md") == "[案件A](../../2_projects/案件A/README.md)"

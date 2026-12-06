@@ -35,7 +35,8 @@ from .indexes import regenerate as regenerate_indexes
 from .review import Review
 from . import repo_git
 from .ai_status import AiStatus
-from .sessions import SessionStore, prompt_args
+from .sessions import SessionStore, prompt_args, resume_args
+from . import worklog
 from .wiki.git import GitError, WikiGit
 from .term import TermManager
 from .credits import Credits
@@ -238,6 +239,43 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
             except Conflict:
                 continue
 
+    def change_today(change) -> bool:
+        """今日の Daily に変更をかけて書く（なければテンプレートから作る）。ほかで変わっていたら読み直してかけ直す。"""
+        rel = daily_path(dt.date.today())
+        for _ in range(3):
+            try:
+                cur = store.read(rel)
+                text, base = cur.text, cur.hash
+            except NotFound:
+                try:
+                    tpl = store.read(TEMPLATE).text
+                except (NotFound, PathError):
+                    tpl = DEFAULT_DAILY
+                text, base = tpl.replace("{{date}}", dt.date.today().isoformat()), None
+            new = change(text)
+            if new == text and base is not None:
+                return True
+            try:
+                store.write(rel, new, base)
+                return True
+            except Conflict:
+                continue
+        return False
+
+    def record_start(child) -> None:
+        """子セッションの作業記録を始める（記録中の作業は同じ時刻で終える）"""
+        now = dt.datetime.now().strftime("%H:%M")
+        rel = daily_path(dt.date.today())
+        link = worklog.related_link(rel, child.related) if child.related else None
+        if not change_today(lambda t: worklog.start_entry(t, now, child.title, link)):
+            log.warning("作業記録を始められない: %s", child.title)
+
+    def record_stop(child, pause: bool) -> None:
+        """子セッションの作業が記録中なら終える（中断なら作業名に「（中断）」）"""
+        now = dt.datetime.now().strftime("%H:%M")
+        if not change_today(lambda t: worklog.stop_entry(t, now, pause, child.title)):
+            log.warning("作業記録を終えられない: %s", child.title)
+
     async def on_outlook_events(events: list[Event]) -> None:
         await asyncio.to_thread(write_today_plan, events)
 
@@ -316,7 +354,7 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         if child.state != "active":
             sessions.set_state(child, "active")
         if (p := sessions.profile(child)) is not None:
-            terms.add(p, child_env(child))
+            terms.add(p, child_env(child), resume_args(p.command, child.ai_session))  # 前の会話から続ける
     finishing: dict[str, asyncio.Task] = {}  # 報告を待っている子セッション（id → 時間切れの見張り）
     repo_stores: dict[str, WikiStore] = {}
 
@@ -667,6 +705,7 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
 
         first = await asyncio.to_thread(handoff)
         await asyncio.to_thread(base)
+        await asyncio.to_thread(record_start, child)
         p = sessions.profile(child)
         if p is not None:
             terms.add(p, child_env(child), prompt_args(p.command, first))
@@ -734,7 +773,8 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         if child.state == "reporting" and child.id in finishing:
             return JSON(sessions.describe())
         sessions.set_state(child, "reporting", outcome)
-        broker.publish({"type": "child-finish", "id": child.id, "title": child.title, "outcome": outcome})  # 画面が作業記録を終える
+        await asyncio.to_thread(record_stop, child, outcome == "paused")
+        broker.publish({"type": "child-finish", "id": child.id, "title": child.title, "outcome": outcome})
         s = terms.get(child.term_id)
         if s is None or not s.running:
             await complete_child(child.id)
@@ -1018,6 +1058,7 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         if child is None and event == "UserPromptSubmit" and in_wiki(body.get("cwd")):
             parent_prompted.set()  # 親の AI が指示を受け取った（報告の Enter が届いた）
         if child is not None:
+            await asyncio.to_thread(sessions.set_ai_session, child, sid)
             try:
                 await asyncio.to_thread(child_turn, child, event, body)
             except repo_git.RepoGitError as e:

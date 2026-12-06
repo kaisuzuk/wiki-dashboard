@@ -81,6 +81,7 @@ def main() -> None:
         data = json.loads(sys.stdin.read() or "{}")
         event = data.get("hook_event_name")
         body = {k: data.get(k) for k in ("hook_event_name", "session_id", "prompt", "cwd")}
+        body["session_id"] = data.get("session_id") or data.get("sessionId")  # Copilot CLI は sessionId
         body["agent"] = sys.argv[2] if len(sys.argv) > 2 else "claude"
         body["child"] = os.environ.get("WIKIDASH_CHILD")  # ダッシュボードの子セッションなら、その id
         if body["child"] and event == "Stop":

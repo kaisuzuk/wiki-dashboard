@@ -14,7 +14,6 @@ import { TERM_FOCUS, TerminalPanel } from "./components/TerminalPanel";
 import { ChildHome, NewSession, RepoExplorer, RepoView } from "./components/Sessions";
 import { RepoGitPanel, useRepoChanges } from "./components/RepoPanels";
 import { refreshSessions, setSessions, useSessions } from "./sessions";
-import { startWork, stopWork } from "./recordWork";
 import { AiPanel } from "./components/AiPanel";
 import { SidePane } from "./components/SidePane";
 import { STATE_LABEL, useAi } from "./ai";
@@ -90,13 +89,12 @@ export function App() {
   const currentRef = useRef(layout.current ?? WIKI);
   currentRef.current = layout.current ?? WIKI;
 
-  /** 子セッションができたら：そのタブに切り替えてターミナルを開き、作業記録を始める（画面から作っても親の AI が作っても1回だけ） */
+  /** 子セッションができたら：そのタブに切り替えてターミナルを開く（画面から作っても親の AI が作っても1回だけ。作業記録はサーバーが書く） */
   const begin = (c: Child) => {
     if (begun.current.has(c.id)) return;
     begun.current.add(c.id);
     setLayout((l) => ({ ...l, current: c.id, term: true, views: { ...l.views, [c.id]: l.views[c.id] ?? emptyView(c.id) } }));
     setTimeout(() => window.dispatchEvent(new Event(TERM_FOCUS)), 80);
-    startWork(c.title, c.related ?? null).catch(() => setNotice({ text: `「${c.title}」の作業記録を始められませんでした`, warn: true }));
   };
 
   /** AI の応答が終わった・許可を待っているとき、ブラウザの通知で知らせる（画面を見ていないときと、別のセッションを見ているとき） */
@@ -163,8 +161,6 @@ export function App() {
           if (c) begin(c);
         });
       }
-      // 子の作業を終えるとき（画面の「この作業を閉じる」でも、子の AI が自分で終えるときでも）、作業記録を終える
-      if (ev.type === "child-finish") stopWork(ev.title, { pause: ev.outcome === "paused" }).catch(() => undefined);
       if (ev.type === "child-done") childDone(ev);
       if (ev.type === "ai" && ev.prev === "running" && (ev.state === "idle" || ev.state === "waiting")) notifyAi(ev.term, ev.state, ev.notice);
     });

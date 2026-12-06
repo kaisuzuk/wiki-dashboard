@@ -37,6 +37,7 @@ class Child:
     state: str = "active"  # active / reporting（報告を待っている）
     outcome: str | None = None  # done / paused
     base: str | None = None  # 作業を始めたときのリポジトリの作業ツリー（git の tree）。変わったファイルを出すときの比べる元
+    ai_session: str | None = None  # 子の AI の会話の id（フックで受け取る）。サーバーを起動し直したら、この会話から続ける
 
     @property
     def term_id(self) -> str:
@@ -52,6 +53,11 @@ def prompt_args(command: tuple[str, ...], prompt: str) -> tuple[str, ...]:
     """最初の指示を渡す引数（Claude Code は位置引数、Copilot CLI は -i。コマンド名のすぐ後ろに置く）。ほかのコマンドには渡さない。"""
     kind = _kind(command)
     return (prompt,) if kind == "claude" else ("-i", prompt) if kind == "copilot" else ()
+
+
+def resume_args(command: tuple[str, ...], session: str | None) -> tuple[str, ...]:
+    """前の会話から続ける引数（Claude Code・Copilot CLI とも --resume <会話の id>）。id がなければ付けない。"""
+    return ("--resume", session) if session and _kind(command) in ("claude", "copilot") else ()
 
 
 def dir_args(command: tuple[str, ...], folder: Path) -> tuple[str, ...]:
@@ -174,6 +180,13 @@ class SessionStore:
             child.state = state
             if outcome is not None:
                 child.outcome = outcome
+            self._save()
+
+    def set_ai_session(self, child: Child, session: str) -> None:
+        if not session or child.ai_session == session:
+            return
+        with self._lock:
+            child.ai_session = session
             self._save()
 
     def set_base(self, child: Child, base: str | None) -> None:
