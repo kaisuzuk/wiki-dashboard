@@ -15,6 +15,11 @@ HEADING = re.compile(r"^### (\d{1,2}:\d{2})\s*[〜～~\-–]\s*(\d{1,2}:\d{2})?\
 FIELD = re.compile(r"^- (種別|関連|進捗|残課題):\s*(.*)$")
 
 
+def _min(t: str) -> int:
+    h, m = t.split(":")
+    return int(h) * 60 + int(m)
+
+
 def base_title(title: str) -> str:
     return re.sub(r"\s*（中断）$", "", title)
 
@@ -62,6 +67,8 @@ def stop_entry(text: str, time: str, pause: bool = False, title: str | None = No
     lines = text.split("\n")
     if pause and not name.endswith(PAUSED):
         name += PAUSED
+    if _min(time) <= _min(start):  # 0分のブロックにしない
+        time = f"{(_min(start) + 1) // 60:02d}:{(_min(start) + 1) % 60:02d}"
     lines[line] = f"### {start}〜{time} {name}"
     return "\n".join(lines)
 

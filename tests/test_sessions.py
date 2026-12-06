@@ -340,3 +340,9 @@ def test_worklog_start_and_stop():
     assert worklog.stop_entry(t2, "11:00", title="別の作業") == t2  # 記録中が別の作業なら終えない
     assert "### 10:15〜11:00 調査（中断）" in worklog.stop_entry(t2, "11:00", pause=True, title="調査")
     assert worklog.related_link("1_daily/2026-W49/2026-12-06.md", "2_projects/案件A/README.md") == "[案件A](../../2_projects/案件A/README.md)"
+
+
+def test_worklog_never_zero_minutes():
+    from wikidash import worklog
+    t = worklog.start_entry("# d\n\n## 作業ログ\n", "10:00", "A", None)
+    assert "### 10:00〜10:01 A" in worklog.stop_entry(t, "10:00")

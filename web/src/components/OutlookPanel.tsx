@@ -1,3 +1,4 @@
+import { autoFocus } from "../focus";
 import { useEffect, useState } from "preact/hooks";
 import { api, type OutlookStatus } from "../api";
 import { events } from "../events";
@@ -96,7 +97,7 @@ export function OutlookPanel({ plan, now }: Props) {
             if (token.trim()) run(() => api.outlookToken(token));
           }}
         >
-          <input type="password" autoComplete="off" placeholder="アクセストークンを貼る" value={token} onInput={(e) => setToken(e.currentTarget.value)} autoFocus />
+          <input type="password" autoComplete="off" placeholder="アクセストークンを貼る" value={token} onInput={(e) => setToken(e.currentTarget.value)} ref={autoFocus} />
           <button type="submit" class="btn small pri" disabled={busy || !token.trim()}>
             接続
           </button>

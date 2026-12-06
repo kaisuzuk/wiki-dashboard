@@ -204,3 +204,10 @@ describe("消す", () => {
     expect(() => removePlan(text, { start: "08:00", end: "09:00", title: "なし" })).toThrow();
   });
 });
+
+describe("0分のブロック", () => {
+  it("始めた分のうちに終えても1分にする", () => {
+    const t = startEntry("# d\n\n## 作業ログ\n", "10:00", { title: "A", meeting: false, related: null });
+    expect(stopEntry(t, "10:00")).toContain("### 10:00〜10:01 A");
+  });
+});

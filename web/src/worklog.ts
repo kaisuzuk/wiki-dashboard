@@ -37,6 +37,9 @@ export type StopInput = { progress?: string; remaining?: string; pause?: boolean
 export const PAUSED = "（中断）";
 /** 「（中断）」を除いた作業名 */
 export const baseTitle = (t: string) => t.replace(/\s*（中断）$/, "");
+/** 割り込みの時間ブロックの作業名の頭 */
+export const INTERRUPT = "割り込み：";
+export const isInterrupt = (t: string) => t.startsWith(INTERRUPT) || t === "割り込み";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -139,7 +142,8 @@ export function stopEntry(text: string, time: string, input: StopInput = {}): st
   if (!b) return text;
   const lines = text.split("\n");
   const title = input.pause && !b.title.endsWith(PAUSED) ? `${b.title}${PAUSED}` : b.title;
-  lines[b.line] = `### ${b.start}〜${time} ${title}`;
+  const end = toMin(time) > toMin(b.start) ? time : fromMin(toMin(b.start) + 1); // 0分のブロックにしない
+  lines[b.line] = `### ${b.start}〜${end} ${title}`;
   const set = (name: string, value: string | undefined) => {
     const v = value?.trim();
     if (!v) return;

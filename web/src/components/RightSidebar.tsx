@@ -1,3 +1,4 @@
+import { autoFocus } from "../focus";
 import { useEffect, useState } from "preact/hooks";
 import { api, ConflictError, type FileData } from "../api";
 import { events } from "../events";
@@ -8,6 +9,8 @@ import {
   fromMin,
   dailyPath,
   hhmm,
+  INTERRUPT,
+  isInterrupt,
   newDaily,
   parseLog,
   parsePlan,
@@ -24,13 +27,17 @@ import {
   type LogBlock,
   type StartInput,
 } from "../worklog";
+import { useAi } from "../ai";
 import { OutlookPanel } from "./OutlookPanel";
 import { same, Timeline, type Sel } from "./Timeline";
 
 type Props = { onClose: () => void; onOpen: (path: string) => void; activePath: string | null };
 /** あとから入れる1件（実績か予定） */
 export type Draft = { kind: "actual" | "plan"; start: string; end: string; title: string; meeting: boolean; related: string; progress: string };
-type Paused = StartInput & { at: string };
+type Paused = StartInput & { at: string; day?: string };
+/** 割り込みの間の「戻る先」（メインの作業。1つだけ） */
+type Main = StartInput & { at: string; day: string; note: string };
+type Interrupting = { memo: string; note: string };
 type Ending = { pause: boolean; progress: string; remaining: string };
 type Option = { path: string; label: string };
 /** コピーした1件（Ctrl+C）。関連はノートのパス */
@@ -39,8 +46,18 @@ type Clip = { kind: "actual" | "plan"; start: number; len: number; title: string
 type Undo = { path: string; before: string; hash: string };
 
 const PAUSED_KEY = "wikidash.paused";
+const MAIN_KEY = "wikidash.main";
 const TEMPLATE = "_templates/daily.md";
 const WEEK = ["日", "月", "火", "水", "木", "金", "土"];
+
+function loadMain(): Main | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(MAIN_KEY) ?? "null");
+    return v && typeof v.title === "string" ? v : null;
+  } catch {
+    return null;
+  }
+}
 
 function loadPaused(): Paused[] {
   try {
@@ -69,6 +86,7 @@ export async function loadOptions(): Promise<Option[]> {
   return out;
 }
 
+const unfilledText = (v: string) => !v || v === "未記入";
 const duration = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}時間${m % 60}分` : `${m}分`);
 
 /** 今日の時間：作業記録の開始・終了・中断（F-38）と、予定・実績のタイムライン（F-39）。 */
@@ -83,7 +101,9 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
     setViewRaw(v);
     setDraft((d) => (d && d.kind !== v ? null : d));
   };
-  const [interrupt, setInterrupt] = useState<string | null>(null);
+  const [interrupt, setInterrupt] = useState<Interrupting | null>(null);
+  const [main, setMain] = useState<Main | null>(loadMain);
+  const aiItems = useAi();
   const [options, setOptions] = useState<Option[]>([]);
   const [ending, setEnding] = useState<Ending | null>(null);
   const [paused, setPaused] = useState<Paused[]>(loadPaused);
@@ -120,6 +140,15 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
       if (ev.type === "files" && ev.changes.some((c) => c.path === path || c.path === viewPath)) load();
     });
   }, [path, viewPath]);
+
+  useEffect(() => {
+    try {
+      if (main) localStorage.setItem(MAIN_KEY, JSON.stringify(main));
+      else localStorage.removeItem(MAIN_KEY);
+    } catch {
+      /* 覚えられない環境では今の画面だけ */
+    }
+  }, [main]);
 
   useEffect(() => {
     try {
@@ -167,25 +196,51 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
   const blocks = shown ? parseLog(shown.text) : [];
   const plan = shown ? parsePlan(shown.text) : [];
 
-  const start = async (input: StartInput) => {
+  /** 記録中の作業を「中断中」に入れる形で */
+  const asPaused = (b: LogBlock, at: string): Paused => ({
+    title: baseTitle(b.title), meeting: b.meeting, related: b.related && b.related !== "なし" ? b.related : null, at, day: ymd(new Date()),
+  });
+
+  /** 中断中から再開する。記録中の作業があれば中断にして、中断中に入れる */
+  const resume = async (input: StartInput) => {
     if (!input.title.trim() || busy) return;
-    const ok = await mutate(path, (t) => startEntry(t, hhmm(new Date()), input));
+    const time = hhmm(new Date());
+    const prev = current && !isInterrupt(current.title) ? asPaused(current, time) : null;
+    const ok = await mutate(path, (t) => startEntry(stopEntry(t, time, { pause: !!prev }), time, input));
     if (ok) {
       setEnding(null);
       setNotice(null);
-      setPaused((ps) => ps.filter((p) => p.title !== input.title));
+      setPaused((ps) => [...(prev ? [prev] : []), ...ps.filter((p) => p.title !== input.title && p.title !== prev?.title)]);
     }
   };
 
-  /** 割り込み：記録中の作業を中断にして、新しい作業を始める。中断した作業は「中断中」から再開できる */
-  const interruptWith = async (name: string) => {
-    if (!current || !name.trim() || busy) return;
+  /** 割り込み：記録中の作業を中断にして割り込みを始める。メインは「戻る先」に残す（割り込み中の割り込みは入れ子にせず、戻る先はそのまま） */
+  const interruptWith = async (it: Interrupting) => {
+    if (!current || busy) return;
     const time = hhmm(new Date());
-    const info: Paused = { title: baseTitle(current.title), meeting: current.meeting, related: current.related && current.related !== "なし" ? current.related : null, at: time };
-    const ok = await mutate(path, (t) => startEntry(stopEntry(t, time, { pause: true }), time, { title: name, meeting: false, related: null }));
+    const memo = it.memo.replace(/\s+/g, " ").trim();
+    const title = memo ? `${INTERRUPT}${memo}` : "割り込み";
+    const fromMain = !isInterrupt(current.title);
+    const note = it.note.trim();
+    const ok = await mutate(path, (t) => startEntry(stopEntry(t, time, fromMain ? { pause: true, progress: note || undefined } : {}), time, { title, meeting: false, related: null }));
     if (ok) {
       setInterrupt(null);
-      setPaused((ps) => [info, ...ps.filter((p) => p.title !== info.title)]);
+      if (fromMain) setMain({ ...asPaused(current, time), day: ymd(new Date()), note: note || (unfilledText(current.progress) ? "" : current.progress) });
+    }
+  };
+
+  /** 戻る：メインを再開する（割り込みは同じ時刻で終える。割り込みでない作業が記録中なら中断中に入れる） */
+  const goBack = async () => {
+    if (!main || busy) return;
+    const time = hhmm(new Date());
+    const prev = current && !isInterrupt(current.title) && baseTitle(current.title) !== main.title ? asPaused(current, time) : null;
+    const ok = await mutate(path, (t) => startEntry(stopEntry(t, time, { pause: !!prev }), time, { title: main.title, meeting: main.meeting, related: main.related }));
+    if (ok) {
+      setMain(null);
+      setInterrupt(null);
+      setNotice(null);
+      if (prev) setPaused((ps) => [prev, ...ps.filter((p) => p.title !== prev.title)]);
+      setPaused((ps) => ps.filter((p) => p.title !== main.title));
     }
   };
 
@@ -294,7 +349,7 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
   const finish = async (e: Ending) => {
     if (!current) return;
     const end = hhmm(new Date());
-    const info: Paused = { title: baseTitle(current.title), meeting: current.meeting, related: current.related && current.related !== "なし" ? current.related : null, at: end };
+    const info = asPaused(current, end);
     if (await mutate(path, (t) => stopEntry(t, end, { progress: e.progress, remaining: e.remaining, pause: e.pause }))) {
       setEnding(null);
       setNotice(`${current.start}〜${end} ${current.title}${e.pause ? "（中断）" : ""} を記録しました`);
@@ -309,6 +364,11 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
   };
 
   const nowMin = now.getHours() * 60 + now.getMinutes();
+  const inInterrupt = !!current && isInterrupt(current.title);
+  // 戻る先の「離れる直前にやっていたこと」：AI の作業なら AI の今の ToDo か最後の指示、人の作業なら割り込む前のメモ
+  const ai = main ? aiItems.find((x) => x.title === main.title && x.session !== "wiki") : undefined;
+  const aiLine = ai ? (ai.todos.find((x) => x.status === "in_progress")?.content ?? ai.prompt) : "";
+  const backLine = [main?.note, aiLine && `AI：${aiLine}`].filter(Boolean).join("　");
   const elapsed = current ? Math.max(0, nowMin - toMin(current.start)) : 0;
   const total = { work: 0, meeting: 0 };
   for (const b of blocks) {
@@ -328,12 +388,13 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
         </button>
       </div>
       <div class="right-body">
-        {(current || notice || error) && (
+        <StaleRunning today={now} busy={busy} onStop={(target, change) => mutate(target, change)} />
+        {(current || main || notice || error) && (
           <section class="rec">
             {current && (
-              <div class={`rec-card${current.meeting ? " meeting" : ""}`}>
-                <div class="rec-label">{current.meeting ? "● 会議中" : "● 記録中"}</div>
-                <div class="rec-title">{current.title}</div>
+              <div class={`rec-card${current.meeting ? " meeting" : ""}${inInterrupt ? " interrupt" : ""}`}>
+                <div class="rec-label">{inInterrupt ? "● 割り込み中" : current.meeting ? "● 会議中" : "● 記録中"}</div>
+                <div class="rec-title">{inInterrupt ? current.title.slice(INTERRUPT.length) || "割り込み" : current.title}</div>
                 <div class="rec-time">
                   {current.start}〜（{duration(elapsed)}）
                 </div>
@@ -345,7 +406,7 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
                       finish(ending);
                     }}
                   >
-                    <input placeholder="進捗" value={ending.progress} onInput={(e) => setEnding({ ...ending, progress: e.currentTarget.value })} autoFocus />
+                    <input placeholder="進捗" value={ending.progress} onInput={(e) => setEnding({ ...ending, progress: e.currentTarget.value })} ref={autoFocus} />
                     <input placeholder="残課題" value={ending.remaining} onInput={(e) => setEnding({ ...ending, remaining: e.currentTarget.value })} />
                     <div class="rec-btns">
                       <button type="button" class="btn" onClick={() => setEnding(null)}>
@@ -363,31 +424,60 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
                       e.preventDefault();
                       interruptWith(interrupt);
                     }}
+                    onKeyDown={(e) => e.key === "Escape" && setInterrupt(null)}
                   >
-                    <input placeholder="割り込みの作業名" value={interrupt} onInput={(e) => setInterrupt(e.currentTarget.value)} onKeyDown={(e) => e.key === "Escape" && setInterrupt(null)} autoFocus />
+                    <input placeholder="割り込みの内容" value={interrupt.memo} onInput={(e) => setInterrupt({ ...interrupt, memo: e.currentTarget.value })} ref={autoFocus} />
+                    {!inInterrupt && (
+                      <input placeholder="今の作業はどこまで" value={interrupt.note} onInput={(e) => setInterrupt({ ...interrupt, note: e.currentTarget.value })} />
+                    )}
                     <div class="rec-btns">
                       <button type="button" class="btn" onClick={() => setInterrupt(null)}>
-                        戻る
+                        やめる
                       </button>
-                      <button type="submit" class="btn pri" disabled={busy || !interrupt.trim()}>
+                      <button type="submit" class="btn pri" disabled={busy}>
                         割り込む
                       </button>
                     </div>
                   </form>
                 ) : (
                   <div class="rec-btns">
-                    <button class="btn" onClick={() => setInterrupt("")}>
+                    <button class="btn" onClick={() => setInterrupt({ memo: "", note: "" })}>
                       割り込み
                     </button>
                     <span class="fill" />
-                    <button class="btn" onClick={() => setEnding({ pause: true, progress: "", remaining: "" })}>
-                      中断
-                    </button>
-                    <button class="btn pri" onClick={() => setEnding({ pause: false, progress: "", remaining: "" })}>
+                    {!(inInterrupt && main) && (
+                      <button class="btn" onClick={() => setEnding({ pause: true, progress: "", remaining: "" })}>
+                        中断
+                      </button>
+                    )}
+                    <button class={`btn${inInterrupt && main ? "" : " pri"}`} onClick={() => setEnding({ pause: false, progress: "", remaining: "" })}>
                       終了
                     </button>
                   </div>
                 )}
+              </div>
+            )}
+            {main && (
+              <div class="rec-back">
+                <div class="rec-back-main">
+                  <div class="rec-back-label">戻る先{main.day !== ymd(now) ? `（${main.day.slice(5).replace("-", "/")}）` : ""}</div>
+                  <div class="rec-back-title" title={main.title}>
+                    {main.title}
+                  </div>
+                  {backLine && (
+                    <div class="rec-back-note" title={backLine}>
+                      {backLine}
+                    </div>
+                  )}
+                </div>
+                <div class="rec-back-btns">
+                  <button class="btn pri" disabled={busy} onClick={goBack}>
+                    戻る
+                  </button>
+                  <button class="icon-btn" title="戻らない" onClick={() => setMain(null)}>
+                    ×
+                  </button>
+                </div>
               </div>
             )}
             {notice && !current && <div class="rec-notice">{notice}</div>}
@@ -406,8 +496,8 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
                   {p.meeting ? "会議 " : ""}
                   {p.title}
                 </span>
-                <span class="rec-row-time">{p.at}</span>
-                <button class="btn small" disabled={busy} onClick={() => start(p)} title={current ? "記録中の作業を終えて再開する" : "再開する"}>
+                <span class="rec-row-time">{p.day && p.day !== ymd(now) ? `${p.day.slice(5).replace("-", "/")} ` : ""}{p.at}</span>
+                <button class="btn small" disabled={busy} onClick={() => resume(p)}>
                   再開
                 </button>
                 <button class="icon-btn" title="一覧から外す" onClick={() => setPaused((ps) => ps.filter((x) => x.title !== p.title))}>
@@ -488,7 +578,7 @@ function DraftForm({ draft: d, options, busy, onChange, onSave, onCancel }: {
       }}
       onKeyDown={(e) => e.key === "Escape" && onCancel()}
     >
-      <input class="draft-title" placeholder={d.kind === "plan" ? "予定" : "作業名"} value={d.title} onInput={(e) => set({ title: e.currentTarget.value })} autoFocus />
+      <input class="draft-title" placeholder={d.kind === "plan" ? "予定" : "作業名"} value={d.title} onInput={(e) => set({ title: e.currentTarget.value })} ref={autoFocus} />
       <div class="draft-row">
         <TimeInput value={d.start} onChange={(v) => set({ start: v })} />
         <span class="draft-sep">–</span>
@@ -543,5 +633,55 @@ function TimeInput({ value, onChange }: { value: string; onChange: (v: string) =
       onBlur={commit}
       onKeyDown={(e) => e.key === "Enter" && commit()}
     />
+  );
+}
+
+/** 前の日に記録中のまま残った作業（7日前まで）。終わった時刻を入れて終える */
+function StaleRunning({ today, busy, onStop }: { today: Date; busy: boolean; onStop: (path: string, change: (t: string) => string) => Promise<boolean> }) {
+  const [found, setFound] = useState<{ path: string; day: Date; block: LogBlock } | null>(null);
+  const [end, setEnd] = useState("");
+  const key = ymd(today);
+  const check = async () => {
+    for (let i = 1; i <= 7; i++) {
+      const day = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+      const f = await api.readOrNull(dailyPath(day)).catch(() => null);
+      const b = f && running(f.text);
+      if (b) {
+        setFound({ path: dailyPath(day), day, block: b });
+        setEnd(fromMin(Math.min(toMin(b.start) + 60, 23 * 60 + 59)));
+        return;
+      }
+    }
+    setFound(null);
+  };
+  useEffect(() => {
+    check();
+  }, [key]);
+  if (!found) return null;
+  const b = found.block;
+  const ok = HHMM.test(end) && toMin(end) > toMin(b.start);
+  return (
+    <section class="rec">
+      <div class="rec-card stale">
+        <div class="rec-label">
+          ● {found.day.getMonth() + 1}/{found.day.getDate()}（{WEEK[found.day.getDay()]}）から記録中のまま
+        </div>
+        <div class="rec-title">{b.title}</div>
+        <form
+          class="rec-btns"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (ok && (await onStop(found.path, (t) => stopEntry(t, end)))) check();
+          }}
+        >
+          <span class="rec-time">{b.start}〜</span>
+          <TimeInput value={end} onChange={setEnd} />
+          <span class="fill" />
+          <button type="submit" class="btn pri" disabled={busy || !ok}>
+            終える
+          </button>
+        </form>
+      </div>
+    </section>
   );
 }
