@@ -18,7 +18,6 @@ export function Home({ onOpen, onStart, review = 0, onReview }: Props) {
   const [files, setFiles] = useState<HomeFile[] | null>(null);
   const [error, setError] = useState(false);
   const [today, setToday] = useState(() => ymd(new Date()));
-  const [showRules, setShowRules] = useState(false);
 
   useEffect(() => {
     let timer: number | undefined;
@@ -40,7 +39,7 @@ export function Home({ onOpen, onStart, review = 0, onReview }: Props) {
 
   const t = useMemo(() => triage(files ? readItems(files, today) : [], today), [files, today]);
   const [, m, d] = today.split("-").map(Number);
-  const p = { t, today, loaded: !!files, showRules, onOpen, onStart };
+  const p = { t, today, loaded: !!files, onOpen, onStart };
 
   return (
     <div class="home">
@@ -49,12 +48,8 @@ export function Home({ onOpen, onStart, review = 0, onReview }: Props) {
           {m}月{d}日<span class="home-dow">（{dow(today)}）</span>
         </h1>
         <p class="home-summary">{files ? summary(t) : "読み込み中…"}</p>
-        <button class={`home-ai${review ? " has" : ""}`} onClick={onReview} title="AI が書き換えて、まだ確認していないファイル（押すと比較を開く）">
+        <button class={`home-ai${review ? " has" : ""}`} onClick={onReview}>
           AI の確認待ち {review}件
-        </button>
-        <span class="home-later" title="受信箱（STEP 2）、要対応メッセージ（STEP 4）、今見る資料（STEP 4）">あとで入る欄 3</span>
-        <button class={`rules-btn${showRules ? " on" : ""}`} onClick={() => setShowRules((v) => !v)}>
-          判定の条件
         </button>
       </header>
       {error && <p class="note-error">タスクと案件を読み込めませんでした</p>}
@@ -69,7 +64,7 @@ function summary(t: Triage): string {
   return `今日やるのは${n}件。${a ? `先に片づけるものが${a}件あります。` : "先に片づけるものはありません。"}`;
 }
 
-type ViewProps = { t: Triage; today: string; loaded: boolean; showRules: boolean; onOpen: (p: string) => void; onStart: (i: Item) => void };
+type ViewProps = { t: Triage; today: string; loaded: boolean; onOpen: (p: string) => void; onStart: (i: Item) => void };
 
 const RULE_OF = {
   attention: [RULES.due.rule.replace(/のうち.*$/, "のうち、期限を過ぎたもの"), RULES.check.rule, RULES.stalled.rule],
@@ -78,27 +73,16 @@ const RULE_OF = {
   projects: [RULES.projects.rule],
 } as const;
 
-function Rules({ k, on }: { k: keyof typeof RULE_OF; on: boolean }) {
-  if (!on) return null;
-  return (
-    <ul class="rule">
-      {RULE_OF[k].map((r) => (
-        <li key={r}>{r}</li>
-      ))}
-    </ul>
-  );
-}
-
 /**
  * 1画面に収まるホーム。左に「今日やる」と「待っているもの・動いている案件」、右に「先に片づける」。
  * 列の高さから各まとまりに出せる行数を決め、入らない分は「ほか N件」にまとめる。押すとそのまとまりの枠の中だけで全部を見られる。
  */
-function Board({ t, loaded, showRules, onOpen, onStart }: ViewProps) {
+function Board({ t, loaded, onOpen, onStart }: ViewProps) {
   const row = { onOpen, onStart };
   const lines = (ls: Line[]) => ls.map((l) => <Row key={l.item.path} line={l} {...row} />);
   const [left, leftH] = useHeight();
   const [right, rightH] = useHeight();
-  const head = HEAD_H + (showRules ? RULE_H : 0);
+  const head = HEAD_H;
   // 左の列：今日やると、待っているもの・動いている案件で行数を分ける
   const avail = Math.max(2, Math.floor((leftH - 2 * head - GAP_H) / ROW_H));
   const needT = Math.max(1, t.today.length);
@@ -111,12 +95,12 @@ function Board({ t, loaded, showRules, onOpen, onStart }: ViewProps) {
     if (limT > needT) (limP += limT - needT), (limT = needT);
   }
   const limA = Math.max(1, Math.floor((rightH - head - ATTN_PAD) / ROW_H));
-  const common = { showRules, loaded };
+  const common = { loaded };
   return (
     <div class="board">
       <div class="board-main">
         <div class="board-col" ref={left}>
-          <Block title="今日やる" n={t.today.length} rules="today" limit={limT} {...common} empty="今日やるタスクはありません。タスクの予定日を今日にするか、状態を doing にすると出ます。">
+          <Block title="今日やる" n={t.today.length} rules="today" limit={limT} {...common} empty="ありません">
             {lines(t.today)}
           </Block>
           <div class="board-pair">
@@ -131,7 +115,7 @@ function Board({ t, loaded, showRules, onOpen, onStart }: ViewProps) {
           </div>
         </div>
         <div class="board-col" ref={right}>
-          <Block cls="attention" title="先に片づける" n={t.attention.length} rules="attention" limit={limA} {...common} empty="先に片づけるものはありません。">
+          <Block cls="attention" title="先に片づける" n={t.attention.length} rules="attention" limit={limA} {...common} empty="ありません">
             {lines(t.attention)}
           </Block>
         </div>
@@ -143,7 +127,6 @@ function Board({ t, loaded, showRules, onOpen, onStart }: ViewProps) {
 // 行・見出しの高さ（app.css と合わせる）
 const ROW_H = 34;
 const HEAD_H = 30;
-const RULE_H = 64;
 const GAP_H = 18;
 const ATTN_PAD = 20;
 
@@ -161,14 +144,14 @@ function useHeight(): [(el: HTMLDivElement | null) => void, number] {
 }
 
 /** 見出しと、limit 行までの一覧。入らない分は「ほか N件」。押すと limit 行の高さのまま枠の中でスクロールして全部を見られる。 */
-function Block(p: { cls?: string; title: string; n: number; rules: keyof typeof RULE_OF; limit: number; showRules: boolean; loaded: boolean; empty: string; children: ComponentChildren[] }) {
+function Block(p: { cls?: string; title: string; n: number; rules: keyof typeof RULE_OF; limit: number; loaded: boolean; empty: string; children: ComponentChildren[] }) {
   const [all, setAll] = useState(false);
   const items = p.children;
   const over = !all && items.length > p.limit;
   const shown = over ? items.slice(0, Math.max(0, p.limit - 1)) : items;
   return (
     <section class={`block ${p.cls ?? ""}`}>
-      <h2>
+      <h2 title={RULE_OF[p.rules].join("\n")}>
         {p.title}
         <span class="n">{p.n}</span>
         {all && items.length > p.limit && (
@@ -177,7 +160,6 @@ function Block(p: { cls?: string; title: string; n: number; rules: keyof typeof 
           </button>
         )}
       </h2>
-      <Rules k={p.rules} on={p.showRules} />
       {p.loaded && p.n === 0 && <p class="empty">{p.empty}</p>}
       <ul class={`rows${all ? " all" : ""}`} style={all ? { maxHeight: `${p.limit * ROW_H}px` } : undefined}>
         {shown}

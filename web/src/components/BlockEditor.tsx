@@ -62,7 +62,6 @@ export function BlockEditor({ initial, busy, onSave, onCancel, onChange }: Props
     <div class="block-editor">
       <div ref={host} class="cm-host" />
       <div class="block-editor-bar">
-        <span class="hint">Ctrl/⌘+Enter で保存、Esc で取り消し</span>
         <span class="fill" />
         <button class="btn" disabled={busy} onClick={() => onCancel()}>
           取り消し

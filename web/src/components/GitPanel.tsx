@@ -5,17 +5,17 @@ import { drafts, type Draft } from "../drafts";
 import { events } from "../events";
 import { refreshGit, useGitStatus } from "../gitStatus";
 
-export type GitView = "review" | "changes" | "claude" | "saves" | "history";
+export type GitView = "changes" | "history";
 type View = GitView;
 type Props = { activePath: string | null; onDiff: (spec: DiffSpec) => void; view: View; onView: (v: View) => void };
 
 const VIEWS: { key: View; label: string }[] = [
-  { key: "review", label: "確認" },
   { key: "changes", label: "変更" },
-  { key: "claude", label: "AI" },
-  { key: "saves", label: "保存" },
   { key: "history", label: "履歴" },
 ];
+
+/** 覚えている切り替えを、変更か履歴にそろえる */
+export const gitView = (v: string | undefined): View => (v === "history" || v === "claude" || v === "saves" ? "history" : "changes");
 
 export const KIND: Record<ChangeKind, { mark: string; label: string }> = {
   added: { mark: "A", label: "追加" },
@@ -35,7 +35,7 @@ export function FileRow({ path, kind, time, checked, onCheck, onOpen, extra }: {
   path: string; kind?: ChangeKind; time?: string; checked?: boolean; onCheck?: (v: boolean) => void; onOpen: () => void; extra?: ComponentChildren;
 }) {
   return (
-    <div class="g-row" title={`${path}\nクリックで比較を開く`}>
+    <div class="g-row" title={path}>
       {onCheck && <input type="checkbox" checked={checked} onChange={(e) => onCheck((e.target as HTMLInputElement).checked)} />}
       <button class="g-file" onClick={onOpen}>
         {kind && <span class={`g-kind ${kind}`} title={KIND[kind].label}>{KIND[kind].mark}</span>}
@@ -48,7 +48,11 @@ export function FileRow({ path, kind, time, checked, onCheck, onOpen, extra }: {
   );
 }
 
-/** 左サイドバーの「変更」：コミット（F-11）と、未保存・Claude の編集・保存履歴・コミットの履歴（F-42）。 */
+type Entry =
+  | { type: "edit"; key: string; at: number; title: string; files: { path: string; kind: ChangeKind; spec: DiffSpec }[] }
+  | { type: "commit"; key: string; at: number; title: string; files: { path: string; kind: ChangeKind; spec: DiffSpec }[] };
+
+/** 左サイドバーの「変更と履歴」。変更（確認待ち・未保存・コミット前）と、履歴（編集・保存・コミットを時刻順）。 */
 export function GitPanel({ activePath, onDiff, view, onView: setView }: Props) {
   const shared = useGitStatus();
   const [status, setStatus] = useState<GitStatus | null>(shared);
@@ -58,7 +62,7 @@ export function GitPanel({ activePath, onDiff, view, onView: setView }: Props) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; warn?: boolean } | null>(null);
   const [draftList, setDraftList] = useState<Draft[]>(drafts.all());
-  const [turns, setTurns] = useState<{ turns: ClaudeTurn[]; active: number } | null>(null);
+  const [turns, setTurns] = useState<ClaudeTurn[] | null>(null);
   const [saves, setSaves] = useState<SaveRecord[] | null>(null);
   const [commits, setCommits] = useState<Commit[] | null>(null);
   const [onlyFile, setOnlyFile] = useState(true);
@@ -69,9 +73,10 @@ export function GitPanel({ activePath, onDiff, view, onView: setView }: Props) {
 
   const refresh = useCallback(() => {
     refreshGit();
-    if (view === "claude") gitApi.claude().then(setTurns, () => undefined);
-    if (view === "saves") gitApi.saves().then(setSaves, () => undefined);
-    if (view === "history") gitApi.log(historyPath).then(setCommits, () => undefined);
+    if (view !== "history") return;
+    gitApi.claude().then((r) => setTurns(r.turns), () => undefined);
+    gitApi.saves().then(setSaves, () => undefined);
+    gitApi.log(historyPath).then(setCommits, () => undefined);
   }, [view, historyPath]);
 
   useEffect(() => {
@@ -98,8 +103,9 @@ export function GitPanel({ activePath, onDiff, view, onView: setView }: Props) {
     return () => clearTimeout(t);
   }, [notice]);
 
-  const changes = status?.changes ?? [];
   const review = status?.review ?? [];
+  const inReview = new Set(review.map((r) => r.path));
+  const changes = (status?.changes ?? []).filter((c) => !inReview.has(c.path));
 
   const approveAll = async () => {
     setBusy(true);
@@ -122,8 +128,7 @@ export function GitPanel({ activePath, onDiff, view, onView: setView }: Props) {
       const r = await gitApi.commit(selected.map((c) => c.path), message.trim());
       setMessage("");
       setUnchecked(new Set());
-      const idx = r.indexes.length ? `。索引 ${r.indexes.length}件を作り直して一緒に入れました` : "";
-      setNotice({ text: `${r.files.length}件をコミットしました${idx}` });
+      setNotice({ text: `${r.files.length}件をコミットしました` });
       refresh();
     } catch (e) {
       setNotice({ text: `コミットできませんでした（${(e as Error).message}）`, warn: true });
@@ -134,164 +139,119 @@ export function GitPanel({ activePath, onDiff, view, onView: setView }: Props) {
 
   const toggleAll = (v: boolean) => setUnchecked(v ? new Set() : new Set(changes.map((c) => c.path)));
 
-  const body = () => {
-    if (status && !status.enabled)
-      return (
-        <div class="g-empty">
-          <p>Wiki の Git 履歴がまだありません。</p>
-          <p>履歴は Wiki の外のこのフォルダーに置きます（設定ファイルの [git] dir で変えられます）。</p>
-          <code class="g-code">{status.dir}</code>
-          <button class="btn pri" onClick={() => gitApi.init().then(setStatus).then(refreshGit)}>
-            履歴を始める
-          </button>
-        </div>
-      );
-    if (view === "review")
-      return (
-        <>
-          <div class="g-commit">
-            <div class="g-hint">
-              AI が書き換えたタスク・案件・ノートです。押すと比較を開き、「承認」か「元に戻す」を選べます。Daily は確認なしで入り、「Claude」の一覧からいつでも戻せます。
-            </div>
-            <button class="btn" disabled={busy || !review.length} onClick={approveAll}>
-              すべて承認（{review.length}件）
-            </button>
-            {notice && <div class={`g-notice${notice.warn ? " warn" : ""}`}>{notice.text}</div>}
-          </div>
-          <div class="g-list">
+  const changesView = () => (
+    <>
+      <div class="g-list">
+        {review.length > 0 && (
+          <>
             <div class="g-sec">
-              確認待ち <span class={`g-num${review.length ? " warn" : ""}`}>{review.length}</span>
+              確認待ち <span class="g-num warn">{review.length}</span>
+              <span class="fill" />
+              <button class="link" disabled={busy} onClick={approveAll}>
+                すべて承認
+              </button>
             </div>
-            {review.length === 0 && <div class="g-none">ありません</div>}
             {review.map((r) => (
               <FileRow
-                key={r.path}
+                key={`r${r.path}`}
                 path={r.path}
                 kind={r.kind}
                 time={when(r.updated)}
                 extra={
-                  <span class="g-stat" title={r.prompts.map((p) => `指示：${p}`).join("\n")}>
+                  <span class="g-stat" title={r.prompts.join("\n")}>
                     <span class="add">＋{r.added}</span> <span class="del">−{r.removed}</span>
                   </span>
                 }
                 onOpen={() => onDiff({ kind: "review", path: r.path })}
               />
             ))}
-          </div>
-        </>
-      );
-    if (view === "changes")
-      return (
-        <>
-          <div class="g-commit">
-            <textarea
-              rows={2}
-              placeholder="コミットの説明（空なら自動でつける）"
-              value={message}
-              onInput={(e) => setMessage((e.target as HTMLTextAreaElement).value)}
-              onKeyDown={(e) => {
-                if ((e.ctrlKey || e.metaKey) && e.key === "Enter") commit();
-              }}
-            />
-            <button class="btn pri" disabled={busy || !selected.length} onClick={commit}>
-              {busy ? "コミット中…" : `コミット（${selected.length}件）`}
-            </button>
-            <div class="g-hint">索引と一覧（_index.md）も作り直して一緒に入れます</div>
-            {notice && <div class={`g-notice${notice.warn ? " warn" : ""}`}>{notice.text}</div>}
-          </div>
-          <div class="g-list">
-            {draftList.length > 0 && (
-              <>
-                <div class="g-sec">
-                  未保存 <span class="g-num warn">{draftList.length}</span>
-                </div>
-                {draftList.map((d) => (
-                  <FileRow key={`d${d.path}`} path={d.path} time="編集中" onOpen={() => onDiff({ kind: "draft", path: d.path })} />
-                ))}
-              </>
-            )}
+          </>
+        )}
+        {draftList.length > 0 && (
+          <>
             <div class="g-sec">
-              {changes.length > 0 && (
-                <input type="checkbox" title="すべて選ぶ" checked={selected.length === changes.length} onChange={(e) => toggleAll((e.target as HTMLInputElement).checked)} />
-              )}
-              コミットしていない変更 <span class="g-num">{changes.length}</span>
+              未保存 <span class="g-num warn">{draftList.length}</span>
             </div>
-            {changes.length === 0 && <div class="g-none">ありません</div>}
-            {changes.map((c) => (
-              <FileRow
-                key={c.path}
-                path={c.path}
-                kind={c.kind}
-                checked={!unchecked.has(c.path)}
-                onCheck={(v) =>
-                  setUnchecked((u) => {
-                    const n = new Set(u);
-                    if (v) n.delete(c.path);
-                    else n.add(c.path);
-                    return n;
-                  })
-                }
-                onOpen={() => onDiff({ kind: "head", path: c.path })}
-              />
+            {draftList.map((d) => (
+              <FileRow key={`d${d.path}`} path={d.path} time="編集中" onOpen={() => onDiff({ kind: "draft", path: d.path })} />
             ))}
-          </div>
-          {status?.last && (
-            <div class="g-foot" title={status.last.message}>
-              最後のコミット {when(status.last.at)}「{status.last.message}」
-            </div>
+          </>
+        )}
+        <div class="g-sec">
+          {changes.length > 0 && (
+            <input type="checkbox" checked={selected.length === changes.length} onChange={(e) => toggleAll((e.target as HTMLInputElement).checked)} />
           )}
-        </>
-      );
-    if (view === "claude")
-      return (
-        <div class="g-list">
-          {turns && turns.active > 0 && <div class="g-live">AI が応答中…（終わると編集したファイルがここに出ます）</div>}
-          {turns && turns.turns.length === 0 && (
-            <div class="g-none">
-              まだありません。ダッシュボードのターミナルで動かす Claude Code と Copilot CLI が、応答ごとに編集したファイルをここに残します。
-            </div>
-          )}
-          {turns?.turns.map((t) => (
-            <div class="g-turn" key={t.id}>
-              <div class="g-turn-head" title={t.prompt}>
-                <span class="g-time">{when(t.at)}</span>
-                <span class="sess-agent g-agent">{t.agent === "copilot" ? "Copilot" : "Claude"}</span>
-                <span class="g-prompt">{t.prompt || "（指示なし）"}</span>
-              </div>
-              {t.files.map((f) => (
-                <FileRow key={f.path} path={f.path} kind={f.kind} onOpen={() => onDiff({ kind: "claude", path: f.path, id: t.id, prompt: t.prompt, at: t.at })} />
-              ))}
-            </div>
-          ))}
+          コミット前 <span class="g-num">{changes.length}</span>
         </div>
-      );
-    if (view === "saves") {
-      const list = (saves ?? []).filter((s) => !(onlyFile && file) || s.path === file);
-      return (
-        <>
-          {file && <Scope onlyFile={onlyFile} setOnlyFile={setOnlyFile} file={file} />}
-          <div class="g-list">
-            {saves && list.length === 0 && <div class="g-none">画面から保存すると、保存前と保存後がここに残ります。</div>}
-            {list.map((s) => (
-              <FileRow key={s.id} path={s.path} kind={s.before === null ? "added" : "modified"} time={when(s.at)} onOpen={() => onDiff({ kind: "save", path: s.path, id: s.id, at: s.at })} />
-            ))}
-          </div>
-        </>
-      );
+        {changes.length === 0 && <div class="g-none">ありません</div>}
+        {changes.map((c) => (
+          <FileRow
+            key={c.path}
+            path={c.path}
+            kind={c.kind}
+            checked={!unchecked.has(c.path)}
+            onCheck={(v) =>
+              setUnchecked((u) => {
+                const n = new Set(u);
+                if (v) n.delete(c.path);
+                else n.add(c.path);
+                return n;
+              })
+            }
+            onOpen={() => onDiff({ kind: "head", path: c.path })}
+          />
+        ))}
+      </div>
+      {notice && <div class={`g-notice${notice.warn ? " warn" : ""}`}>{notice.text}</div>}
+      {changes.length > 0 && (
+        <div class="g-commit">
+          <textarea
+            rows={1}
+            placeholder="コミットの説明"
+            value={message}
+            onInput={(e) => setMessage((e.target as HTMLTextAreaElement).value)}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === "Enter") commit();
+            }}
+          />
+          <button class="btn pri" disabled={busy || !selected.length} onClick={commit}>
+            {busy ? "コミット中…" : `コミット（${selected.length}件）`}
+          </button>
+        </div>
+      )}
+    </>
+  );
+
+  const historyView = () => {
+    const keep = (p: string) => !historyPath || p === historyPath;
+    const entries: Entry[] = [];
+    for (const t of turns ?? []) {
+      const files = t.files.filter((f) => keep(f.path)).map((f) => ({ ...f, spec: { kind: "claude", path: f.path, id: t.id, prompt: t.prompt, at: t.at } as DiffSpec }));
+      if (files.length) entries.push({ type: "edit", key: `t${t.id}`, at: t.end || t.at, title: t.prompt || "編集", files });
     }
+    for (const sv of saves ?? []) {
+      if (!keep(sv.path)) continue;
+      entries.push({ type: "edit", key: `s${sv.id}`, at: sv.at, title: "保存", files: [{ path: sv.path, kind: sv.before === null ? "added" : "modified", spec: { kind: "save", path: sv.path, id: sv.id, at: sv.at } }] });
+    }
+    for (const c of commits ?? []) {
+      const files = c.files.filter((f) => keep(f.path)).map((f) => ({ ...f, spec: { kind: "commit", path: f.path, sha: c.sha, message: c.message, at: c.at } as DiffSpec }));
+      if (files.length) entries.push({ type: "commit", key: `c${c.sha}`, at: c.at, title: c.message, files });
+    }
+    entries.sort((a, b) => b.at - a.at);
     return (
       <>
         {file && <Scope onlyFile={onlyFile} setOnlyFile={setOnlyFile} file={file} />}
         <div class="g-list">
-          {commits && commits.length === 0 && <div class="g-none">コミットはまだありません。</div>}
-          {commits?.map((c) => (
-            <div class="g-turn" key={c.sha}>
-              <div class="g-turn-head" title={c.message}>
-                <span class="g-time">{when(c.at)}</span>
-                <span class="g-prompt">{c.message}</span>
+          {turns && saves && commits && entries.length === 0 && <div class="g-none">ありません</div>}
+          {entries.map((e) => (
+            <div class={`g-turn${e.type === "commit" ? " commit" : ""}`} key={e.key}>
+              <div class="g-turn-head" title={e.title}>
+                <span class="g-time">{when(e.at)}</span>
+                {e.type === "commit" && <span class="g-tag">コミット</span>}
+                <span class="g-prompt">{e.title}</span>
               </div>
-              {(historyPath ? c.files.filter((f) => f.path === historyPath) : c.files).map((f) => (
-                <FileRow key={f.path} path={f.path} kind={f.kind} onOpen={() => onDiff({ kind: "commit", path: f.path, sha: c.sha, message: c.message, at: c.at })} />
+              {e.files.map((f) => (
+                <FileRow key={f.path} path={f.path} kind={f.kind} onOpen={() => onDiff(f.spec)} />
               ))}
             </div>
           ))}
@@ -300,6 +260,20 @@ export function GitPanel({ activePath, onDiff, view, onView: setView }: Props) {
     );
   };
 
+  const body = () => {
+    if (status && !status.enabled)
+      return (
+        <div class="g-empty">
+          <p>Wiki の履歴はまだありません。</p>
+          <button class="btn pri" onClick={() => gitApi.init().then(setStatus).then(refreshGit)}>
+            履歴を始める
+          </button>
+        </div>
+      );
+    return view === "history" ? historyView() : changesView();
+  };
+
+  const count = review.length + draftList.length + changes.length;
   return (
     <div class="explorer git-panel">
       <div class="pane-title">変更と履歴</div>
@@ -307,8 +281,7 @@ export function GitPanel({ activePath, onDiff, view, onView: setView }: Props) {
         {VIEWS.map((v) => (
           <button key={v.key} class={`seg-btn${view === v.key ? " on" : ""}`} onClick={() => setView(v.key)}>
             {v.label}
-            {v.key === "changes" && changes.length + draftList.length > 0 ? ` ${changes.length + draftList.length}` : ""}
-            {v.key === "review" && review.length > 0 && <span class="g-badge">{review.length}</span>}
+            {v.key === "changes" && count > 0 && <span class={`g-badge${review.length + draftList.length ? "" : " plain"}`}>{count}</span>}
           </button>
         ))}
       </div>

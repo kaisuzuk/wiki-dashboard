@@ -132,7 +132,7 @@ export function AiPanel({ current, onClose, onOpen, onOpenFile }: Props) {
         <span class="pane-title">AI の作業</span>
         <span class="fill" />
         {perm === "default" && (
-          <button class="link" onClick={() => Notification.requestPermission().then(setPerm)} title="AI の応答が終わったときや、許可を待っているときに知らせます">
+          <button class="link" onClick={() => Notification.requestPermission().then(setPerm)}>
             通知を許可
           </button>
         )}
@@ -141,7 +141,7 @@ export function AiPanel({ current, onClose, onOpen, onOpenFile }: Props) {
         </button>
       </div>
       <div class="ai-list">
-        {sorted.length === 0 && <div class="g-none">AI のターミナルはまだありません。</div>}
+        {sorted.length === 0 && <div class="g-none">ありません</div>}
         {sorted.map((it) => {
           const expanded = it.session === current || open.has(it.term) || it.state === "waiting";
           return (
@@ -189,7 +189,7 @@ export function AiPanel({ current, onClose, onOpen, onOpenFile }: Props) {
       </div>
       {small.length > 0 && (
         <div class="ai-small">
-          <div class="ai-small-head" title="AI が作業しているあいだに、同じタスクでできること">
+          <div class="ai-small-head">
             待ち時間にできること
           </div>
           {small.map((s) => (

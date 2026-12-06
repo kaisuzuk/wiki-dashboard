@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { api, baseName, diffTab, parseDiffTab, type DiffSpec, type MirrorStatus } from "./api";
 import { DiffView, diffLabel } from "./components/DiffView";
-import { GitPanel, type GitView } from "./components/GitPanel";
+import { GitPanel, gitView, type GitView } from "./components/GitPanel";
 import { drafts } from "./drafts";
 import { useGitStatus } from "./gitStatus";
 import { events } from "./events";
@@ -122,7 +122,7 @@ export function App() {
     setLayout((l) => ({ ...l, current: c.id, term: true, views: { ...l.views, [c.id]: l.views[c.id] ?? emptyView(c.id) } }));
     setPrefill({ title: c.title, related: c.related ?? "", at: Date.now() });
     setTimeout(() => window.dispatchEvent(new Event(TERM_FOCUS)), 80);
-    startWork(c.title, c.related ?? null).catch(() => setNotice({ text: `「${c.title}」の作業記録を始められませんでした。右の「今日の時間」から始めてください。`, warn: true }));
+    startWork(c.title, c.related ?? null).catch(() => setNotice({ text: `「${c.title}」の作業記録を始められませんでした`, warn: true }));
   };
 
   /** AI の応答が終わった・許可を待っているとき、ブラウザの通知で知らせる（画面を見ていないときと、別のセッションを見ているとき） */
@@ -151,9 +151,9 @@ export function App() {
     });
     setTimeout(() => window.dispatchEvent(new Event(TERM_FOCUS)), 80);
     const what = ev.outcome === "paused" ? "中断" : "完了";
-    if (!ev.delivered) setNotice({ text: `「${ev.title}」を${what}にしました。親の Claude に報告を渡せませんでした（Wiki のターミナルを確かめてください）。`, warn: true });
-    else if (!ev.report) setNotice({ text: `「${ev.title}」を${what}にしました。子の AI から報告が来なかったため、そのことを親の Claude に伝えました（下のターミナル）。`, warn: true });
-    else setNotice({ text: `「${ev.title}」を${what}にしました。報告を親の Claude に渡しました（下のターミナル）。親の Claude が作業記録の進捗・残課題と関連のタスクを書き込みます（タスクの変更は「確認」に並びます）。` });
+    if (!ev.delivered) setNotice({ text: `「${ev.title}」を${what}にしました。親の Claude に報告を渡せませんでした`, warn: true });
+    else if (!ev.report) setNotice({ text: `「${ev.title}」を${what}にしました。報告は来ませんでした`, warn: true });
+    else setNotice({ text: `「${ev.title}」を${what}にしました。報告を親の Claude に渡しました` });
   };
 
   useEffect(() => {
@@ -261,9 +261,9 @@ export function App() {
     });
   };
   const setGitView = (v: GitView) => updateView(WIKI, (x) => ({ ...x, gitView: v }));
-  /** ホームの「AI の確認待ち」：変更と履歴の「確認」を開き、1件目の比較を出す */
+  /** ホームの「AI の確認待ち」：変更と履歴の「変更」を開き、1件目の比較を出す */
   const showReview = () => {
-    updateView(WIKI, (x) => ({ ...x, left: "git", gitView: "review" }));
+    updateView(WIKI, (x) => ({ ...x, left: "git", gitView: "changes" }));
     const first = git?.review?.[0];
     if (first) openDiff({ kind: "review", path: first.path });
   };
@@ -380,7 +380,7 @@ export function App() {
         <button class={`toggle${layout.term ? " on" : ""}`} onClick={toggleTerm} title="Ctrl+`">
           ターミナル
         </button>
-        <button class={`toggle${layout.ai ? " on" : ""}`} onClick={toggleAi} title="AI の作業状況（応答中・許可待ち・ToDo）と、AI への問い合わせ">
+        <button class={`toggle${layout.ai ? " on" : ""}`} onClick={toggleAi}>
           AI の作業
           {aiBusy.length > 0 && <span class={`toggle-badge${aiBusy.some((i) => i.state === "waiting") ? " warn" : ""}`}>{aiBusy.length}</span>}
         </button>
@@ -394,13 +394,13 @@ export function App() {
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2h8.4A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" fill="none" stroke="currentColor" stroke-width="1.8" /></svg>
           </button>
           {child && (
-            <button class={`act-btn${left === "git" ? " on" : ""}`} title="変更と履歴（この作業の変更・AI の編集・コミット）" onClick={() => setLeft("git")}>
+            <button class={`act-btn${left === "git" ? " on" : ""}`} title="変更と履歴" onClick={() => setLeft("git")}>
               <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="6" cy="5.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><circle cx="6" cy="18.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><circle cx="18" cy="9" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M6 7.7v8.6M18 11.2c0 4-6 3-11 5.6" fill="none" stroke="currentColor" stroke-width="1.8" /></svg>
               {(repoChanges?.changes.length ?? 0) > 0 && <span class="act-badge" title={`この作業で変わったファイル ${repoChanges?.changes.length}件`}>{repoChanges?.changes.length}</span>}
             </button>
           )}
           {isWiki && (
-            <button class={`act-btn${left === "git" ? " on" : ""}`} title="変更と履歴（コミット・比較）" onClick={() => setLeft("git")}>
+            <button class={`act-btn${left === "git" ? " on" : ""}`} title="変更と履歴" onClick={() => setLeft("git")}>
               <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="6" cy="5.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><circle cx="6" cy="18.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><circle cx="18" cy="9" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M6 7.7v8.6M18 11.2c0 4-6 3-11 5.6" fill="none" stroke="currentColor" stroke-width="1.8" /></svg>
               {changeCount > 0 && (
                 <span class={`act-badge${unsaved || reviewCount ? " warn" : ""}`} title={`AI の確認待ち ${reviewCount}件・コミットしていない変更 ${git?.changes.length ?? 0}件・未保存 ${unsaved}件`}>
@@ -412,14 +412,14 @@ export function App() {
         </nav>
         {child ? (
           left === "git" ? (
-            <RepoGitPanel child={child} data={repoChanges} activePath={childFile} view={view.gitView ?? "changes"} onView={(g) => updateView(cur, (x) => ({ ...x, gitView: g }))} onDiff={openRepoDiff} />
+            <RepoGitPanel child={child} data={repoChanges} activePath={childFile} view={gitView(view.gitView)} onView={(g) => updateView(cur, (x) => ({ ...x, gitView: g }))} onDiff={openRepoDiff} />
           ) : (
             <RepoExplorer child={child} info={sessions} activePath={childFile} activeTab={view.active || null} changes={repoChanges} onOpen={openRepoFile} onDiff={openRepoDiff} />
           )
         ) : left === "files" || !isWiki ? (
           <Explorer activePath={activeFile} activeTab={view.active} onOpen={openFile} onDiff={openDiff} />
         ) : (
-          <GitPanel activePath={activeFile} onDiff={openDiff} view={view.gitView ?? "changes"} onView={setGitView} />
+          <GitPanel activePath={activeFile} onDiff={openDiff} view={gitView(view.gitView)} onView={setGitView} />
         )}
         <div class="center">
           {cur !== NEW && (

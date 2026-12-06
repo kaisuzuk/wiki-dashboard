@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import { baseName, sessionApi, type Child, type DiffSpec, type RepoChanges, type RepoCommit, type RepoHistory, type RepoTurn } from "../api";
+import { baseName, sessionApi, type Child, type DiffSpec, type RepoChange, type RepoChanges, type RepoCommit, type RepoHistory, type RepoTurn } from "../api";
 import { events } from "../events";
 import { FileRow, when, type GitView } from "./GitPanel";
 
@@ -32,7 +32,6 @@ function useRepoEvents(child: Child, load: () => void, deps: unknown[]) {
 
 export const REPO_VIEWS: { key: GitView; label: string }[] = [
   { key: "changes", label: "変更" },
-  { key: "claude", label: "AI" },
   { key: "history", label: "履歴" },
 ];
 
@@ -42,12 +41,14 @@ const Stat = ({ a, d }: { a: number; d: number }) => (
   </span>
 );
 
-/** 子の左「変更と履歴」：Wiki 側と同じ形で、変更（この作業）・AI（応答ごと）・履歴（コミット）。リポジトリは読むだけ。 */
+type RepoEntry = { key: string; at: number; title: string; commit: boolean; files: { path: string; kind: RepoChange["kind"]; added: number; removed: number; spec: DiffSpec }[] };
+
+/** 子の左「変更と履歴」：変更（この作業で変わったファイル）と、履歴（編集とコミットを時刻順）。リポジトリは読むだけ。 */
 export function RepoGitPanel({ child, data, activePath, view, onView, onDiff }: {
   child: Child; data: RepoChanges | null; activePath: string | null; view: GitView; onView: (v: GitView) => void; onDiff: (spec: DiffSpec) => void;
 }) {
-  const cur = REPO_VIEWS.some((v) => v.key === view) ? view : "changes";
-  const [turns, setTurns] = useState<{ turns: RepoTurn[]; active: number } | null>(null);
+  const cur = view;
+  const [turns, setTurns] = useState<RepoTurn[] | null>(null);
   const [commits, setCommits] = useState<RepoCommit[] | null>(null);
   const [onlyFile, setOnlyFile] = useState(true);
   const file = activePath && !activePath.startsWith("diff:") ? activePath : null;
@@ -55,21 +56,19 @@ export function RepoGitPanel({ child, data, activePath, view, onView, onDiff }: 
   useRepoEvents(
     child,
     () => {
-      if (cur === "claude") sessionApi.turns(child.id).then(setTurns, () => undefined);
-      if (cur === "history") sessionApi.log(child.id, historyPath).then(setCommits, () => undefined);
+      if (cur !== "history") return;
+      sessionApi.turns(child.id).then((r) => setTurns(r.turns), () => undefined);
+      sessionApi.log(child.id, historyPath).then(setCommits, () => undefined);
     },
     [cur, historyPath],
   );
   const list = data?.changes ?? [];
 
   const body = () => {
-    if (data && !data.git) return <div class="g-none">このリポジトリは Git で管理されていないため、変更と履歴を出せません。</div>;
+    if (data && !data.git) return <div class="g-none">Git で管理されていないリポジトリです</div>;
     if (cur === "changes")
       return (
         <div class="g-list">
-          <div class="g-sec" title={data?.since === "start" ? "作業を始めたときの状態と今を比べます（AI のコミットも含む）" : "最後のコミットと今を比べます"}>
-            {data?.since === "start" ? "作業を始めてからの変更" : "最後のコミットからの変更"} <span class="g-num">{list.length}</span>
-          </div>
           {!data && <div class="g-none">読み込み中…</div>}
           {data && list.length === 0 && <div class="g-none">ありません</div>}
           {list.map((r) => (
@@ -77,31 +76,17 @@ export function RepoGitPanel({ child, data, activePath, view, onView, onDiff }: 
           ))}
         </div>
       );
-    if (cur === "claude")
-      return (
-        <div class="g-list">
-          {turns && turns.active > 0 && <div class="g-live">AI が応答中…（終わると編集したファイルがここに出ます）</div>}
-          {turns && turns.turns.length === 0 && <div class="g-none">まだありません。この作業の AI が、応答ごとに編集したファイルをここに残します。</div>}
-          {turns?.turns.map((t) => (
-            <div class="g-turn" key={t.id}>
-              <div class="g-turn-head" title={t.prompt}>
-                <span class="g-time">{when(t.at)}</span>
-                <span class="sess-agent g-agent">{t.agent === "copilot" ? "Copilot" : "Claude"}</span>
-                <span class="g-prompt">{t.prompt || "（指示なし）"}</span>
-              </div>
-              {t.files.map((f) => (
-                <FileRow
-                  key={f.path}
-                  path={f.path}
-                  kind={f.kind}
-                  extra={<Stat a={f.added} d={f.removed} />}
-                  onOpen={() => onDiff({ kind: "repo", path: f.path, session: child.id, from: "turn", id: t.id, prompt: t.prompt, at: t.at })}
-                />
-              ))}
-            </div>
-          ))}
-        </div>
-      );
+    const keep = (p: string) => !historyPath || p === historyPath;
+    const entries: RepoEntry[] = [];
+    for (const t of turns ?? []) {
+      const files = t.files.filter((f) => keep(f.path)).map((f) => ({ ...f, spec: { kind: "repo", path: f.path, session: child.id, from: "turn", id: t.id, prompt: t.prompt, at: t.at } as DiffSpec }));
+      if (files.length) entries.push({ key: `t${t.id}`, at: t.end || t.at, title: t.prompt || "編集", commit: false, files });
+    }
+    for (const c of commits ?? []) {
+      const files = c.files.filter((f) => keep(f.path)).map((f) => ({ ...f, spec: { kind: "repo", path: f.path, session: child.id, from: "commit", id: c.sha, message: c.message, at: c.at } as DiffSpec }));
+      if (files.length) entries.push({ key: `c${c.sha}`, at: c.at, title: c.message, commit: true, files });
+    }
+    entries.sort((a, b) => b.at - a.at);
     return (
       <>
         {file && (
@@ -113,21 +98,16 @@ export function RepoGitPanel({ child, data, activePath, view, onView, onDiff }: 
           </div>
         )}
         <div class="g-list">
-          {commits && commits.length === 0 && <div class="g-none">コミットはありません。</div>}
-          {commits?.map((c) => (
-            <div class="g-turn" key={c.sha}>
-              <div class="g-turn-head" title={c.message}>
-                <span class="g-time">{when(c.at)}</span>
-                <span class="g-prompt">{c.message}</span>
+          {turns && commits && entries.length === 0 && <div class="g-none">ありません</div>}
+          {entries.map((e) => (
+            <div class="g-turn" key={e.key}>
+              <div class="g-turn-head" title={e.title}>
+                <span class="g-time">{when(e.at)}</span>
+                {e.commit && <span class="g-tag">コミット</span>}
+                <span class="g-prompt">{e.title}</span>
               </div>
-              {(historyPath ? c.files.filter((f) => f.path === historyPath) : c.files).map((f) => (
-                <FileRow
-                  key={f.path}
-                  path={f.path}
-                  kind={f.kind}
-                  extra={<Stat a={f.added} d={f.removed} />}
-                  onOpen={() => onDiff({ kind: "repo", path: f.path, session: child.id, from: "commit", id: c.sha, message: c.message, at: c.at })}
-                />
+              {e.files.map((f) => (
+                <FileRow key={f.path} path={f.path} kind={f.kind} extra={<Stat a={f.added} d={f.removed} />} onOpen={() => onDiff(f.spec)} />
               ))}
             </div>
           ))}
@@ -143,7 +123,7 @@ export function RepoGitPanel({ child, data, activePath, view, onView, onDiff }: 
         {REPO_VIEWS.map((v) => (
           <button key={v.key} class={`seg-btn${cur === v.key ? " on" : ""}`} onClick={() => onView(v.key)}>
             {v.label}
-            {v.key === "changes" && list.length > 0 ? ` ${list.length}` : ""}
+            {v.key === "changes" && list.length > 0 && <span class="g-badge plain">{list.length}</span>}
           </button>
         ))}
       </div>
@@ -173,11 +153,11 @@ export function RepoFileHistory({ child, path, onDiff, active }: { child: Child;
   const items = [];
   if (hist?.start)
     items.push(
-      row({ kind: "repo", path, session: child.id }, "この作業の変更", hist.since === "start" ? "作業を始めたときとの差" : "最後のコミットとの差", hist.start.added, hist.start.removed),
+      row({ kind: "repo", path, session: child.id }, "この作業の変更", "今", hist.start.added, hist.start.removed),
     );
   for (const e of hist?.entries ?? []) {
     if (e.type === "turn")
-      items.push(row({ kind: "repo", path, session: child.id, from: "turn", id: e.id, prompt: e.prompt, at: e.at }, `${e.agent === "copilot" ? "Copilot" : "Claude"} の編集`, when(e.end ?? e.at), e.added, e.removed, e.prompt));
+      items.push(row({ kind: "repo", path, session: child.id, from: "turn", id: e.id, prompt: e.prompt, at: e.at }, "編集", when(e.end ?? e.at), e.added, e.removed, e.prompt));
     else items.push(row({ kind: "repo", path, session: child.id, from: "commit", id: e.sha, message: e.message, at: e.at }, `コミット「${e.message}」`, when(e.at), e.added, e.removed, e.message));
   }
 
@@ -186,7 +166,7 @@ export function RepoFileHistory({ child, path, onDiff, active }: { child: Child;
       <div class="fh-head" title={path}>
         ファイル履歴：{baseName(path)}
       </div>
-      <div class="fh-list">{items.length ? items : <div class="g-none">まだ履歴はありません</div>}</div>
+      <div class="fh-list">{items.length ? items : <div class="g-none">ありません</div>}</div>
     </div>
   );
 }

@@ -65,11 +65,11 @@ export function FileHistory({ path, onDiff, active }: Props) {
   const items = [];
   if (draft) {
     const [a, d] = lineStat(draft.original, draft.text);
-    items.push(row({ kind: "draft", path }, "未保存の変更", "最後の保存との差", a, d));
+    items.push(row({ kind: "draft", path }, "未保存", "編集中", a, d));
   }
-  if (hist?.head) items.push(row({ kind: "head", path }, "コミットしていない変更", "最後のコミットとの差", hist.head.added, hist.head.removed));
+  if (hist?.head) items.push(row({ kind: "head", path }, "コミット前", "今", hist.head.added, hist.head.removed));
   for (const e of hist?.entries ?? []) {
-    if (e.type === "claude") items.push(row({ kind: "claude", path, id: e.id, prompt: e.prompt, at: e.at }, "Claude の編集", when(e.end ?? e.at), e.added, e.removed, e.prompt));
+    if (e.type === "claude") items.push(row({ kind: "claude", path, id: e.id, prompt: e.prompt, at: e.at }, "編集", when(e.end ?? e.at), e.added, e.removed, e.prompt));
     else if (e.type === "save") items.push(row({ kind: "save", path, id: e.id, at: e.at }, "保存", when(e.at), e.added, e.removed));
     else items.push(row({ kind: "commit", path, sha: e.sha, message: e.message, at: e.at }, `コミット「${e.message}」`, when(e.at), e.added, e.removed, e.message));
   }
@@ -79,7 +79,7 @@ export function FileHistory({ path, onDiff, active }: Props) {
       <div class="fh-head" title={path}>
         ファイル履歴：{baseName(path)}
       </div>
-      <div class="fh-list">{items.length ? items : <div class="g-none">まだ履歴はありません</div>}</div>
+      <div class="fh-list">{items.length ? items : <div class="g-none">ありません</div>}</div>
     </div>
   );
 }

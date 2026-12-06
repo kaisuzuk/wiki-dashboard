@@ -43,12 +43,9 @@ export function NewSession({ info, onCreated, related: initial }: { info: Sessio
   return (
     <div class="sess-page">
       <h1 class="sess-h">新しい作業</h1>
-      <p class="sess-lead">
-        リポジトリで AI と1つの作業をする場所を作ります。「作って始める」で作業記録が始まり、AI はここに入れた内容（関連するタスクのノートも含めて）を最初の指示として作業を始めます。
-      </p>
       {info.repos.length === 0 ? (
         <div class="sess-empty">
-          <p>リポジトリがまだ設定されていません。設定ファイル（~/.config/wikidash/config.toml）に書いて、サーバーを起動し直してください。</p>
+          <p>~/.config/wikidash/config.toml にリポジトリを書いてください。</p>
           <pre class="sess-code">{`[[repo]]\nname = "wiki-dashboard"\npath = "~/workspace/Github/wiki-dashboard"`}</pre>
         </div>
       ) : (
@@ -57,7 +54,7 @@ export function NewSession({ info, onCreated, related: initial }: { info: Sessio
             <span>作業名</span>
             <input
               value={title}
-              placeholder="例：ログイン画面の不具合を直す"
+              
               onInput={(e) => setTitle(e.currentTarget.value)}
               onKeyDown={(e) => e.key === "Enter" && !busy && repo && agent && create()}
             />
@@ -96,7 +93,7 @@ export function NewSession({ info, onCreated, related: initial }: { info: Sessio
           </label>
           <label class="sess-field top">
             <span>指示</span>
-            <textarea rows={4} value={prompt} placeholder="AI に最初に伝えること（任意）。例：python3 -m unittest で失敗するテストを直して" onInput={(e) => setPrompt(e.currentTarget.value)} />
+            <textarea rows={4} value={prompt} onInput={(e) => setPrompt(e.currentTarget.value)} />
           </label>
           <div class="sess-actions">
             <button class="btn pri" disabled={busy || !repo || !agent} onClick={create}>
@@ -168,21 +165,19 @@ export function ChildHome({ child, info, onWiki, onTerminal, onFinish }: {
       {reporting ? (
         <div class="sess-reporting">
           <b>{child.outcome === "paused" ? "中断" : "完了"}の報告を待っています</b>
-          <span>{agent} が報告を書いています（下のターミナル）。書けたら親の Claude に渡し、Wiki に反映させて、このタブを閉じます。</span>
         </div>
       ) : (
         <div class="sess-actions">
-          <button class="btn pri" onClick={() => (onTerminal(), setMsg({ text: "下のターミナルに入力できます" }))}>
+          <button class="btn pri" onClick={onTerminal}>
             {agent} と話す
           </button>
           <span class="fill" />
           {choosing ? (
             <span class="sess-choose">
-              <span>どちらで閉じますか</span>
-              <button class="btn pri" disabled={busy} onClick={() => finish("done")} title="作業記録を終え、AI に報告を書かせて親に渡します">
+              <button class="btn pri" disabled={busy} onClick={() => finish("done")}>
                 完了
               </button>
-              <button class="btn" disabled={busy} onClick={() => finish("paused")} title="作業記録を「（中断）」で終え、AI に途中までの報告を書かせて親に渡します">
+              <button class="btn" disabled={busy} onClick={() => finish("paused")}>
                 中断
               </button>
               <button class="link-btn" onClick={() => setChoosing(false)}>
@@ -197,7 +192,6 @@ export function ChildHome({ child, info, onWiki, onTerminal, onFinish }: {
         </div>
       )}
       {msg && <p class={`sess-msg${msg.warn ? " warn" : ""}`}>{msg.text}</p>}
-      <p class="sess-note">左のエクスプローラーでリポジトリのファイルを読めます（書き換えは AI かエディターで行います）。</p>
     </div>
   );
 }
@@ -265,7 +259,7 @@ export function RepoExplorer({ child, info, activePath, activeTab, changes, onOp
       <div class="pane-title" title={repoOf(info, child.repo)?.path}>
         エクスプローラー：{repoOf(info, child.repo)?.name ?? child.repo}
       </div>
-      {error ? <p class="g-none">リポジトリのフォルダーを読めません。設定ファイルの [[repo]] の path を確かめてください。</p> : <div class="tree">{render("", 0)}</div>}
+      {error ? <p class="g-none">リポジトリのフォルダーを読めません</p> : <div class="tree">{render("", 0)}</div>}
       {activePath && changes?.git && <RepoFileHistory child={child} path={activePath} onDiff={onDiff} active={activeTab} />}
     </div>
   );
@@ -291,7 +285,7 @@ export function RepoView({ repo, path }: { repo: string; path: string }) {
       </div>
       {error && <p class="note-error">ファイルを読めませんでした</p>}
       {file?.binary && <p class="g-none">テキストではないファイルです（{Math.round(file.size / 1024)} KB）</p>}
-      {file?.truncated && <p class="g-none">大きいファイルなので、最初の 1MB だけを表示しています</p>}
+      {file?.truncated && <p class="g-none">最初の 1MB だけ</p>}
       {file && !file.binary && (isMd ? <div class="md repo-md" dangerouslySetInnerHTML={{ __html: html }} onClick={(e) => (e.target as HTMLElement).closest("a") && e.preventDefault()} /> : <pre class="repo-code">{file.text}</pre>)}
     </div>
   );

@@ -285,7 +285,7 @@ function ReviewBar({ spec, isNew, onDone }: { spec: Extract<DiffSpec, { kind: "r
     if (!armed) return setArmed(true);
     run(
       () => gitApi.revert(spec.path, spec.kind, spec.kind === "claude" ? spec.id : undefined),
-      isNew ? "ファイルを消しました" : "戻しました。戻す前の内容は「保存」の履歴に残っています",
+      isNew ? "ファイルを消しました" : "戻しました",
     );
   };
 
@@ -295,11 +295,9 @@ function ReviewBar({ spec, isNew, onDone }: { spec: Extract<DiffSpec, { kind: "r
         {msg ? (
           <span class={msg.warn ? "warn" : ""}>{msg.text}</span>
         ) : review ? (
-          <>
-            <b>確認待ち</b>　AI が書き換えた内容です。よければ承認、いらなければ元に戻します。
-          </>
+<b>確認待ち</b>
         ) : (
-          <>このファイルだけを、この応答の前の内容に戻せます（ほかのファイルはそのまま）。</>
+          ""
         )}
       </span>
       {review && (

@@ -100,7 +100,6 @@ export function OutlookPanel({ plan, now }: Props) {
           <button type="submit" class="btn small pri" disabled={busy || !token.trim()}>
             接続
           </button>
-          <p class="ol-help">トークンはサーバーのメモリにだけ置き、ファイルには書きません。再起動したら貼り直してください。</p>
         </form>
       )}
     </section>
