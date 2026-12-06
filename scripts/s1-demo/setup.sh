@@ -47,4 +47,4 @@ name = "wiki-dashboard"
 path = "$dash"
 TOML
 
-echo "用意しました: リポジトリ $repo、タスク $wiki/3_tasks/TODOアプリの完了番号ずれ.md、設定 /tmp/wikidash-s1.toml"
+echo "用意しました: リポジトリ ${repo}、タスク ${wiki}/3_tasks/TODOアプリの完了番号ずれ.md、設定 /tmp/wikidash-s1.toml"
