@@ -48,7 +48,7 @@ def _kind(command: tuple[str, ...]) -> str:
 
 
 def prompt_args(command: tuple[str, ...], prompt: str) -> tuple[str, ...]:
-    """最初の指示を渡す引数（Claude Code は最後の引数、Copilot CLI は -i）。ほかのコマンドには渡さない。"""
+    """最初の指示を渡す引数（Claude Code は位置引数、Copilot CLI は -i。コマンド名のすぐ後ろに置く）。ほかのコマンドには渡さない。"""
     kind = _kind(command)
     return (prompt,) if kind == "claude" else ("-i", prompt) if kind == "copilot" else ()
 

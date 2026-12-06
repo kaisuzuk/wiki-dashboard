@@ -180,7 +180,7 @@ STEP 0（現行機能の再現）を8つのマイルストーンで作り、旧�
 
 ### 親から子へ・引き継ぎファイル（S1-3、`server/wikidash/sessions.py`・`server/wikidash/ai_cli.py`・`web/src/recordWork.ts`）
 
-- 子を作ると、状態フォルダーの `handoff/<id>.md` に引き継ぎファイル（作業名・リポジトリ・指示・関連ノートの本文・決まり：Wiki は書き換えない、言われたら報告を書く）を書き、子の AI を最初の指示つきで起動する（Claude は引数の最後、Copilot は `-i`）。子と Wiki の AI には `--add-dir <状態フォルダー>/handoff` を付ける。
+- 子を作ると、状態フォルダーの `handoff/<id>.md` に引き継ぎファイル（作業名・リポジトリ・指示・関連ノートの本文・決まり：Wiki は書き換えない、言われたら報告を書く）を書き、子の AI を最初の指示つきで起動する（コマンド名のすぐ後ろに、Claude は位置引数、Copilot は `-i` で置く。`--add-dir` に飲み込まれないため）。子と Wiki の AI には `--add-dir <状態フォルダー>/handoff` を付ける。
 - 親（Wiki の Claude）には `--append-system-prompt` で子の作り方を渡す。親は `python ai_cli.py <ポート> new --repo … --title … [--related …] [--prompt …] [--agent …]` で子を作る（`repos` で一覧）。親が作った子も画面が同じように開き、作業記録を始める（`{"type":"sessions","created":id}`）。
 - 「この作業を閉じる」で「完了」か「中断」を選ぶ。作業記録を終え（中断は作業名に「（中断）」）、子の AI に `handoff/<id>-report.md`（結果・変更したファイル・残課題・次にやること）を書かせる。子の応答が終わって報告があれば（Stop フック）、子を終了して報告を親の Claude のターミナルに渡し、Daily の時間ブロックの進捗・残課題と関連タスクの更新を頼む。画面は Wiki に戻り、親のターミナルを開いて知らせを出す。子の AI が動いていなければすぐ、報告が来なければ240秒（`REPORT_WAIT`）で、報告なしとして親に渡す。
 

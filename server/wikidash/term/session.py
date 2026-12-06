@@ -38,7 +38,7 @@ class Session:
         self.exit_code: int | None = None
         self.error: str | None = None
         self.size = (120, 30)
-        self.once_args: tuple[str, ...] = ()  # 次の起動のときだけコマンドの後ろに足す引数（最初の指示など）
+        self.once_args: tuple[str, ...] = ()  # 次の起動のときだけコマンド名のすぐ後ろに足す引数（最初の指示など）
 
     # --- 状態 ---
     @property
@@ -83,7 +83,8 @@ class Session:
             exe = shutil.which(self.profile.command[0])
             if exe is None:
                 raise FileNotFoundError(self.profile.command[0])
-            args, self.once_args = [exe, *self.profile.command[1:], *self.once_args], ()
+            # 可変長の値を取るオプション（--add-dir など）に飲み込まれないよう、コマンド名のすぐ後ろに置く
+            args, self.once_args = [exe, *self.once_args, *self.profile.command[1:]], ()
             self.proc = PtyProcess.spawn(args, cwd=str(cwd) if cwd else None,
                                          env=env, dimensions=(self.size[1], self.size[0]))
         except (OSError, FileNotFoundError) as e:
