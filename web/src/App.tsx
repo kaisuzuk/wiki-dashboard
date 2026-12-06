@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { api, baseName, diffTab, parseDiffTab, type DiffSpec, type MirrorStatus } from "./api";
 import { DiffView, diffLabel } from "./components/DiffView";
@@ -43,6 +44,9 @@ type Layout = {
   ai?: boolean;
   term?: boolean;
   termH?: number;
+  /** 右の「今日の時間」と「AI の作業」の幅（px） */
+  rightW?: number;
+  aiW?: number;
   /** 今のセッション：wiki・new・子セッションの id */
   current?: string;
   views: Record<string, View>;
@@ -62,6 +66,31 @@ function loadLayout(): Layout {
     /* 初回 */
   }
   return { right: true, current: WIKI, views: { [WIKI]: emptyView(WIKI) } };
+}
+
+const SIDE_MIN = 220;
+
+/** 右のパネルの枠。左の縁をドラッグで幅を変える（中身で幅は変わらない） */
+function SidePane({ width, onWidth, children }: { width: number; onWidth: (w: number | undefined) => void; children: ComponentChildren }) {
+  const drag = (e: PointerEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const move = (ev: PointerEvent) => onWidth(Math.round(Math.max(SIDE_MIN, Math.min(window.innerWidth * 0.6, width + startX - ev.clientX))));
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      document.body.classList.remove("resizing-x");
+    };
+    document.body.classList.add("resizing-x");
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  return (
+    <div class="side-pane" style={{ width: `${width}px` }}>
+      <div class="side-grip" onPointerDown={drag} onDblClick={() => onWidth(undefined)} title="ドラッグで幅を変える（ダブルクリックで元の幅）" />
+      {children}
+    </div>
+  );
 }
 
 export function App() {
@@ -431,8 +460,16 @@ export function App() {
             />
           )}
         </div>
-        {layout.ai && <AiPanel current={cur === NEW ? "" : isWiki ? "wiki" : cur} onClose={toggleAi} onOpen={openAiSession} onOpenFile={openFile} />}
-        {layout.right && <RightSidebar prefill={prefill} onClose={toggleRight} onOpen={openFile} activePath={activeFile} />}
+        {layout.ai && (
+          <SidePane width={layout.aiW ?? 300} onWidth={(w) => setLayout((l) => ({ ...l, aiW: w }))}>
+            <AiPanel current={cur === NEW ? "" : isWiki ? "wiki" : cur} onClose={toggleAi} onOpen={openAiSession} onOpenFile={openFile} />
+          </SidePane>
+        )}
+        {layout.right && (
+          <SidePane width={layout.rightW ?? 320} onWidth={(w) => setLayout((l) => ({ ...l, rightW: w }))}>
+            <RightSidebar prefill={prefill} onClose={toggleRight} onOpen={openFile} activePath={activeFile} />
+          </SidePane>
+        )}
       </div>
       <StatusBar
         connected={connected}
