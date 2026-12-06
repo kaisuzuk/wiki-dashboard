@@ -30,17 +30,21 @@ export type Sel = { kind: "actual" | "plan"; start: string; end: string | null; 
 type Mode = "move" | "start" | "end";
 type Drag = { key: number; mode: Mode; y0: number; delta: number; moved: boolean; copy: boolean };
 type Pick = { m0: number; m1: number };
-type Lane = { col: number; cols: number };
+/** 横に並べたときの位置：col 列目から span 列ぶん（全体で cols 列） */
+type Lane = { col: number; cols: number; span: number };
 
 const PX = 1.2; // 1分あたりの高さ（1時間 72px）
 const STEP = 5;
 const MIN_H = 18; // ブロックのいちばん低い高さ
 const ONE_LINE = 34; // これより低いブロックは時刻と名前を1行にする
-const EDITOR_H = 150; // 入れる欄のおおよその高さ（下にはみ出すなら上に出す）
+const EDITOR_H = 180; // 入れる欄のおおよその高さ（下にはみ出すなら上に出す）
 const snap = (m: number) => Math.round(m / STEP) * STEP;
 const unfilled = (v: string) => !v || v === "未記入";
 
 /** 重なるものを横に並べる：表示上の上端・下端で重なりをまとめ、列を割り当てる */
+/** 位置の計算の誤差（px）。端がちょうど接するものは重ならないとみなす */
+const EPS = 0.5;
+
 export function lanes<T>(items: T[], top: (t: T) => number, bottom: (t: T) => number): Map<T, Lane> {
   const out = new Map<T, Lane>();
   const sorted = [...items].sort((a, b) => top(a) - top(b));
@@ -48,16 +52,24 @@ export function lanes<T>(items: T[], top: (t: T) => number, bottom: (t: T) => nu
   let ends: number[] = [];
   let groupEnd = -Infinity;
   const flush = () => {
-    for (const t of group) out.get(t)!.cols = ends.length;
+    for (const t of group) {
+      const l = out.get(t)!;
+      l.cols = ends.length;
+      // 右の列に重なるものがなければ、そこまで広げる
+      for (let c = l.col + 1; c < l.cols; c++) {
+        if (group.some((u) => out.get(u)!.col === c && top(u) < bottom(t) - EPS && bottom(u) > top(t) + EPS)) break;
+        l.span++;
+      }
+    }
     group = [];
     ends = [];
   };
   for (const t of sorted) {
-    if (top(t) >= groupEnd) flush();
-    let col = ends.findIndex((e) => e <= top(t));
+    if (top(t) >= groupEnd - EPS) flush();
+    let col = ends.findIndex((e) => e <= top(t) + EPS);
     if (col < 0) col = ends.push(0) - 1;
     ends[col] = bottom(t);
-    out.set(t, { col, cols: 1 });
+    out.set(t, { col, cols: 1, span: 1 });
     group.push(t);
     groupEnd = Math.max(groupEnd, bottom(t));
   }
@@ -65,11 +77,35 @@ export function lanes<T>(items: T[], top: (t: T) => number, bottom: (t: T) => nu
   return out;
 }
 
-const place = (top: number, h: number, l?: Lane) => ({
+type Geo = { top: number; h: number; real: number };
+
+/**
+ * 短いもの（表示の高さが実際より高い）のすぐあとに始まる長いものは、横に並べずに同じ列に置く。
+ * 短いものを上に重ね（over）、長いものは重なる分だけ中身を下げる（pad）。
+ * あとに始まるものが短くて中身を下げられないときは、これまでどおり横に並べる。
+ */
+export function shortOverlaps<T>(items: T[], geo: (t: T) => Geo) {
+  const relaxed = new Set<T>();
+  const pad = new Map<T, number>();
+  for (const u of items) {
+    const g = geo(u);
+    if (g.h <= g.real) continue;
+    const hidden = items.filter((t) => t !== u && geo(t).top >= g.top + g.real - 0.5 && geo(t).top < g.top + g.h);
+    const starts = items.filter((t) => t !== u && geo(t).top >= g.top && geo(t).top < g.top + g.real - 0.5);
+    if (!hidden.length || starts.length) continue;
+    if (!hidden.every((t) => geo(t).h - (g.top + g.h - geo(t).top) >= MIN_H)) continue;
+    relaxed.add(u);
+    for (const t of hidden) pad.set(t, Math.max(pad.get(t) ?? 0, g.top + g.h - geo(t).top));
+  }
+  return { bottom: (t: T) => geo(t).top + (relaxed.has(t) ? geo(t).real : geo(t).h), pad, over: relaxed };
+}
+
+const place = (top: number, h: number, l?: Lane, pad = 0) => ({
   top: `${top}px`,
+  paddingTop: pad ? `${pad + 2}px` : undefined,
   height: `${h}px`,
   left: l && l.cols > 1 ? `calc(var(--gutter) + (100% - var(--gutter)) * ${l.col / l.cols})` : undefined,
-  width: l && l.cols > 1 ? `calc((100% - var(--gutter)) / ${l.cols} - 2px)` : undefined,
+  width: l && l.cols > 1 ? `calc((100% - var(--gutter)) * ${l.span / l.cols} - 2px)` : undefined,
 });
 
 /** 予定と実績のタイムライン（F-39）。実績は上下の端と本体をドラッグして5分単位で調整する。空いているところをドラッグかダブルクリックすると、その時間で入れる欄が出る。 */
@@ -186,22 +222,24 @@ export function Timeline({ view, plan, blocks, now, isToday, busy, ready, select
 
   const shownBlocks = view === "actual" ? blocks : [];
   const shownPlan = view === "plan" ? plan : [];
-  const geo = new Map<LogBlock | PlanItem, { top: number; h: number }>();
+  const geo = new Map<LogBlock | PlanItem, Geo>();
   for (const b of shownBlocks) {
     const v = span(b, b.line);
     const end = v.end ?? endOf(b, v.start);
-    geo.set(b, { top: y(v.start), h: Math.max((end - v.start) * PX, MIN_H) });
+    geo.set(b, { top: y(v.start), h: Math.max((end - v.start) * PX, MIN_H), real: (end - v.start) * PX });
   }
   for (const p of shownPlan) {
     const s = toMin(p.start);
     const e = p.end ? toMin(p.end) : s + 30;
-    geo.set(p, { top: y(s), h: Math.max((e - s) * PX, MIN_H) });
+    geo.set(p, { top: y(s), h: Math.max((e - s) * PX, MIN_H), real: (e - s) * PX });
   }
   // ドラッグ中のブロックは列の割り当てから外し、幅いっぱいで上に重ねる（ほかのブロックが動かないように）
   const dragging = drag?.moved && !drag.copy ? shownBlocks.find((x) => x.line === drag.key) : undefined;
   const copying = drag?.moved && drag.copy ? shownBlocks.find((x) => x.line === drag.key) : undefined;
   const copied = copying ? copySpan(copying) : null;
-  const lane = lanes([...geo.keys()].filter((t) => t !== dragging), (t) => geo.get(t)!.top, (t) => geo.get(t)!.top + geo.get(t)!.h);
+  const laid = [...geo.keys()].filter((t) => t !== dragging);
+  const { bottom: laneBottom, pad, over } = shortOverlaps(laid, (t) => geo.get(t)!);
+  const lane = lanes(laid, (t) => geo.get(t)!.top, laneBottom);
 
   const ghost = pick
     ? { s: Math.min(pick.m0, pick.m1), e: Math.max(pick.m0, pick.m1, Math.min(pick.m0, pick.m1) + 15) }
@@ -247,8 +285,8 @@ export function Timeline({ view, plan, blocks, now, isToday, busy, ready, select
           return (
             <button
               key={`p${i}`}
-              class={`sched-item plan${isToday && toMin(p.end ?? p.start) <= nowMin ? " past" : ""}${one ? " one" : ""}${same(selected, "plan", p) ? " selected" : ""}`}
-              style={place(g.top, g.h, lane.get(p))}
+              class={`sched-item plan${over.has(p) ? " over" : ""}${isToday && toMin(p.end ?? p.start) <= nowMin ? " past" : ""}${one ? " one" : ""}${same(selected, "plan", p) ? " selected" : ""}`}
+              style={place(g.top, g.h, lane.get(p), pad.get(p))}
               title={`${p.start}〜${p.end ?? ""} ${p.title}`}
               onClick={() => onSelect({ kind: "plan", start: p.start, end: p.end, title: p.title })}
             >
@@ -267,8 +305,8 @@ export function Timeline({ view, plan, blocks, now, isToday, busy, ready, select
           return (
             <div
               key={`b${key}`}
-              class={`sched-item actual${b.meeting ? " meeting" : ""}${b.end === null ? " running" : ""}${active ? " dragging" : ""}${saving?.key === key ? " saving" : ""}${one ? " one" : ""}${same(selected, "actual", b) ? " selected" : ""}`}
-              style={place(g.top, g.h, lane.get(b))}
+              class={`sched-item actual${over.has(b) ? " over" : ""}${b.meeting ? " meeting" : ""}${b.end === null ? " running" : ""}${active ? " dragging" : ""}${saving?.key === key ? " saving" : ""}${one ? " one" : ""}${same(selected, "actual", b) ? " selected" : ""}`}
+              style={place(g.top, g.h, lane.get(b), pad.get(b))}
               title={`${b.start}〜${b.end ?? ""} ${b.title}\n進捗: ${b.progress || "未記入"}`}
               onPointerDown={(e) => down(e, b, b.end === null ? "start" : "move")}
               onPointerMove={move}
@@ -278,7 +316,7 @@ export function Timeline({ view, plan, blocks, now, isToday, busy, ready, select
               <span class="grip top" onPointerDown={(e) => down(e, b, "start")} onPointerMove={move} onPointerUp={() => up(b, key)} />
               <span class="sched-time">{one ? fromMin(v.start) : `${fromMin(v.start)}〜${v.end === null ? "" : fromMin(v.end)}`}</span>
               <span class="sched-title">
-                {unfilled(b.progress) && b.end !== null && <span class="badge" title="進捗が未記入" />}
+                {unfilled(b.progress) && !b.meeting && b.end !== null && <span class="badge" title="進捗が未記入" />}
                 {b.title}
               </span>
               {b.end !== null && <span class="grip bottom" onPointerDown={(e) => down(e, b, "end")} onPointerMove={move} onPointerUp={() => up(b, key)} />}

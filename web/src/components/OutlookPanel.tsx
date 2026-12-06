@@ -73,7 +73,7 @@ export function OutlookPanel({ st, setSt }: { st: OutlookStatus | null; setSt: (
         <span class={`ol-dot${st?.connected ? " ok" : st?.expired ? " ng" : ""}`} />
         {st?.connected ? (
           <>
-            <span>Outlook{st.demo ? "（デモ）" : ""}：{st.fetchedAt ? `${at(st.fetchedAt)} に取り込み` : "まだ取り込めていません"}</span>
+            <span class="ol-text" title={st.fetchedAt ? `${at(st.fetchedAt)} に取り込み` : undefined}>Outlook{st.demo ? "（デモ）" : ""}：{st.fetchedAt ? `${at(st.fetchedAt)} に取り込み` : "まだ取り込めていません"}</span>
             <span class="fill" />
             <button class="link-btn" disabled={busy} onClick={() => run(api.outlookRefresh)}>
               取り込む
@@ -84,7 +84,7 @@ export function OutlookPanel({ st, setSt }: { st: OutlookStatus | null; setSt: (
           </>
         ) : (
           <>
-            <span>{st?.expired ? "Outlook：トークンの期限切れ" : "Outlook：未接続"}</span>
+            <span class="ol-text">{st?.expired ? "Outlook：トークンの期限切れ" : "Outlook：未接続"}</span>
             <span class="fill" />
             {st?.demo ? (
               <button class="link-btn" disabled={busy} onClick={() => run(() => api.outlookToken("demo"))}>

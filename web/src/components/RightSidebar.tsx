@@ -189,6 +189,14 @@ export function RightSidebar({ onOpen, onOpenAi, activePath }: Props) {
     const s = fromMin(start);
     const e = fromMin(Math.min(start + c.len, 24 * 60 - 1));
     if (toMin(e) <= toMin(s)) return;
+    const title = c.title.replace(/\s+/g, " ").trim();
+    // 同じ時間・同じ名前のものがすでにあれば、入れずにそれを選ぶ
+    const dup = kind === "plan" ? plan.some((x) => x.start === s && x.end === e && x.title === title) : blocks.some((x) => x.start === s && x.end === e && baseTitle(x.title) === title);
+    if (dup) {
+      setSelected({ kind, start: s, end: e, title: kind === "plan" ? title : blocks.find((x) => x.start === s && x.end === e && baseTitle(x.title) === title)!.title });
+      setCursor(null);
+      return;
+    }
     const rel = c.related ? relatedLink(viewPath, c.related) : null;
     const ok = await mutate(
       viewPath,
@@ -196,7 +204,7 @@ export function RightSidebar({ onOpen, onOpenAi, activePath }: Props) {
       true,
     );
     if (ok) {
-      setSelected({ kind, start: s, end: e, title: c.title.replace(/\s+/g, " ").trim() });
+      setSelected({ kind, start: s, end: e, title });
       setCursor(null);
     }
   };
@@ -399,7 +407,8 @@ function DraftForm({ draft: d, options, busy, onChange, onSave, onCancel }: {
   draft: Draft; options: Option[]; busy: boolean; onChange: (d: Draft) => void; onSave: (d: Draft) => void; onCancel: () => void;
 }) {
   const set = (p: Partial<Draft>) => onChange({ ...d, ...p });
-  const valid = d.title.trim() && HHMM.test(d.start) && HHMM.test(d.end) && toMin(d.end) > toMin(d.start);
+  const reversed = HHMM.test(d.start) && HHMM.test(d.end) && toMin(d.end) <= toMin(d.start);
+  const valid = d.title.trim() && HHMM.test(d.start) && HHMM.test(d.end) && !reversed;
   return (
     <form
       class="draft"
@@ -413,7 +422,7 @@ function DraftForm({ draft: d, options, busy, onChange, onSave, onCancel }: {
       <div class="draft-row">
         <TimeInput value={d.start} onChange={(v) => set({ start: v })} />
         <span class="draft-sep">–</span>
-        <TimeInput value={d.end} onChange={(v) => set({ end: v })} />
+        <TimeInput value={d.end} bad={reversed} onChange={(v) => set({ end: v })} />
         {d.kind === "actual" && (
           <button type="button" class={`draft-chip${d.meeting ? " on" : ""}`} onClick={() => set({ meeting: !d.meeting })}>
             会議
@@ -430,7 +439,9 @@ function DraftForm({ draft: d, options, busy, onChange, onSave, onCancel }: {
           ))}
         </select>
       )}
+      {d.kind === "actual" && !d.meeting && <input class="draft-progress" placeholder="進捗" value={d.progress} onInput={(e) => set({ progress: e.currentTarget.value })} />}
       <div class="draft-btns">
+        {reversed && <span class="draft-error">終了が開始より前</span>}
         <button type="button" class="btn small" onClick={onCancel}>
           やめる
         </button>
@@ -445,7 +456,7 @@ function DraftForm({ draft: d, options, busy, onChange, onSave, onCancel }: {
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** 時刻の入力（HH:MM）。「930」「9:30」も読み、外れたら HH:MM にそろえる */
-function TimeInput({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+function TimeInput({ value, bad, onChange }: { value: string; bad?: boolean; onChange: (v: string) => void }) {
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
   const commit = () => {
@@ -456,7 +467,7 @@ function TimeInput({ value, onChange }: { value: string; onChange: (v: string) =
   };
   return (
     <input
-      class="draft-time"
+      class={`draft-time${bad ? " bad" : ""}`}
       inputMode="numeric"
       maxLength={5}
       value={text}
