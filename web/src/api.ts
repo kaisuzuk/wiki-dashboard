@@ -11,6 +11,7 @@ export type ServerEvent =
   | { type: "git"; what: string }
   | { type: "sessions"; created?: string }
   | { type: "repo"; session: string }
+  | { type: "child-finish"; id: string; title: string; outcome: "done" | "paused" }
   | { type: "child-done"; id: string; title: string; outcome: "done" | "paused"; report: boolean; delivered: boolean }
   | ({ type: "credits" } & CreditsStatus);
 export type CreditUsage = { percent: number | null; used: number | null; limit: number | null; unit: string | null; resets: string | null };

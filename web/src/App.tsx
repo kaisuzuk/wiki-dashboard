@@ -130,6 +130,8 @@ export function App() {
           if (c) begin(c);
         });
       }
+      // 子の作業を終えるとき（画面の「この作業を閉じる」でも、子の AI が自分で終えるときでも）、作業記録を終える
+      if (ev.type === "child-finish") stopWork(ev.title, { pause: ev.outcome === "paused" }).catch(() => undefined);
       if (ev.type === "child-done") childDone(ev);
     });
     return () => {
@@ -252,11 +254,9 @@ export function App() {
     refreshSessions();
     begin(c);
   };
-  /** 「この作業を閉じる」：作業記録を終え（中断なら「（中断）」）、子の AI に報告を書かせて親に渡す */
+  /** 「この作業を閉じる」：子の AI に報告を書かせて親に渡す（作業記録は child-finish の通知で終える） */
   const finishChild = (c: Child, outcome: "done" | "paused") =>
-    stopWork(c.title, { pause: outcome === "paused" })
-      .catch(() => false)
-      .then(() => sessionApi.finish(c.id, outcome))
+    sessionApi.finish(c.id, outcome)
       .then(setSessions);
 
   const tabLabel = (t: string) => {

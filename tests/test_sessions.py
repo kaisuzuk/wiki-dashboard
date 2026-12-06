@@ -180,11 +180,14 @@ def test_last_message_from_transcript(tmp_path):
     from wikidash.claude_hook import last_message
     t = tmp_path / "t.jsonl"
     t.write_text("\n".join(json.dumps(r) for r in [
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "前の応答"}]}},
         {"type": "user", "message": {"content": "報告して"}},
-        {"type": "assistant", "message": {"content": [{"type": "text", "text": "## 結果\n直した"}]}},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "終えます"}]}},
         {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "x"}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "content": "ok"}]}},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "## 結果\n直した"}]}},
     ]), encoding="utf-8")
-    assert last_message({"transcript_path": str(t)}) == "## 結果\n直した"
+    assert last_message({"transcript_path": str(t)}) == "終えます\n\n## 結果\n直した"
     assert last_message({"last_assistant_message": "a"}) == "a"
 
 
@@ -227,3 +230,20 @@ def test_repo_changes_since_start(make, repo):
         assert h["start"] == {"added": 1, "removed": 1} and [e["type"] for e in h["entries"]] == ["turn", "commit"]
         # リポジトリのインデックスは変えない
         assert subprocess.run(["git", "-C", str(repo), "diff", "--cached", "--name-only"], capture_output=True, text=True).stdout == ""
+
+
+def test_child_finishes_by_itself(make, monkeypatch):
+    from wikidash import ai_cli
+    with make() as c:
+        cid = c.post("/api/sessions", json={"repo": "sample", "agent": "claude", "title": "x"}, headers=W).json()["created"]
+        store = c.app.state.sessions
+        assert "finish --outcome done" in store.handoff_path(store.get(cid)).read_text(encoding="utf-8")
+        from wikidash.term.session import Session
+        monkeypatch.setattr(Session, "running", property(lambda self: True))  # 子の AI が動いている
+        monkeypatch.setattr(Session, "write", lambda self, data: None)
+        r = c.post(f"/api/sessions/{cid}/finish", json={"outcome": "done", "by": "ai"}, headers=W)
+        assert r.status_code == 200 and store.get(cid).state == "reporting"
+        c.post("/api/claude/hook", json={"hook_event_name": "Stop", "session_id": "k", "child": cid, "cwd": "/tmp", "message": "## 結果"}, headers=W)
+        assert _wait_gone(store, cid)
+    monkeypatch.delenv("WIKIDASH_CHILD", raising=False)
+    assert ai_cli.main(["1", "finish"]) == 1  # 子セッションの外では使えない（WIKIDASH_CHILD がない）

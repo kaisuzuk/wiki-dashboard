@@ -293,6 +293,7 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
     sessions = SessionStore(state_dir / "sessions.json", config.repos, profiles)
     # 親（Wiki）の Claude Code：子セッションの作り方を教える
     parent_guide = parent_prompt(config.port, sessions)
+    sessions.finish_command = f"{shlex.quote(sys.executable)} {shlex.quote(str(AI_CLI))} {config.port} finish --outcome done"
     profiles = tuple(
         dataclasses.replace(p, command=(*p.command, "--append-system-prompt", parent_guide)) if Path(p.command[0]).name == "claude" else p
         for p in profiles
@@ -712,15 +713,20 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
             return err(404, "not_found")
         body = orjson.loads(await request.body() or b"{}")
         outcome = "paused" if body.get("outcome") == "paused" else "done"
+        by_ai = body.get("by") == "ai"  # 子の AI が自分で終えるとき（ai_cli.py finish）。報告はその応答の最後に書く
+        if child.state == "reporting" and child.id in finishing:
+            return JSON(sessions.describe())
         sessions.set_state(child, "reporting", outcome)
+        broker.publish({"type": "child-finish", "id": child.id, "title": child.title, "outcome": outcome})  # 画面が作業記録を終える
         s = terms.get(child.term_id)
         if s is None or not s.running:
             await complete_child(child.id)
             return JSON(sessions.describe())
         sessions.report_path(child).unlink(missing_ok=True)
-        s.write(sessions.report_request(child))
-        await asyncio.sleep(0.6)
-        s.write("\r")
+        if not by_ai:
+            s.write(sessions.report_request(child))
+            await asyncio.sleep(0.6)
+            s.write("\r")
 
         async def timeout() -> None:
             await asyncio.sleep(REPORT_WAIT)

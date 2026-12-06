@@ -186,7 +186,7 @@ STEP 0（現行機能の再現）を8つのマイルストーンで作り、旧�
 
 - 子を作ると、状態フォルダーの `handoff/<id>.md` に引き継ぎファイル（作業名・リポジトリ・指示・関連ノートの本文・決まり：Wiki は書き換えない、言われたら報告を書く）を書き、子の AI を最初の指示つきで起動する（コマンド名のすぐ後ろに、Claude は位置引数、Copilot は `-i` で置く。`--add-dir` に飲み込まれないため）。Claude Code にはフォルダーを足さない（足すと起動のたびに信頼するか聞かれる）。Copilot CLI には報告を書くために `--add-dir <状態フォルダー>/handoff` を付ける。
 - 親（Wiki の Claude）には `--append-system-prompt` で子の作り方を渡す。親は `python ai_cli.py <ポート> new --repo … --title … [--related …] [--prompt …] [--agent …]` で子を作る（`repos` で一覧）。親が作った子も画面が同じように開き、作業記録を始める（`{"type":"sessions","created":id}`）。
-- 「この作業を閉じる」で「完了」か「中断」を選ぶ。作業記録を終え（中断は作業名に「（中断）」）、子の AI に報告（結果・変更したファイル・残課題・次にやること）を書かせる。Claude Code は最後の応答として書き、Stop フック（`claude_hook.py`）が `last_assistant_message` か会話の記録（`transcript_path`）から読んで送る。Copilot CLI は `handoff/<id>-report.md` に書く。報告がそろうと `handoff/<id>-report.md` に残し、子を終了して報告の本文を親の Claude のターミナルに貼り付けて渡し、Daily の時間ブロックの進捗・残課題と関連タスクの更新を頼む。画面は Wiki に戻り、親のターミナルを開いて知らせを出す。子の AI が動いていなければすぐ、報告が来なければ240秒（`REPORT_WAIT`）で、報告なしとして親に渡す。
+- 作業を終えるのは2通り。画面の「この作業を閉じる」で「完了」か「中断」を選ぶか、子の AI に「完了して」と言う（引き継ぎファイルの「作業の終え方」に従い、子の AI が `python ai_cli.py <ポート> finish --outcome done|paused` を実行してから報告を書く。子セッションの id は環境変数 `WIKIDASH_CHILD`）。どちらも `{"type":"child-finish"}` で画面が作業記録を終え（中断は作業名に「（中断）」）、子の AI に報告（結果・変更したファイル・残課題・次にやること）を書かせる。Claude Code は最後の応答として書き、Stop フック（`claude_hook.py`）が会話の記録（`transcript_path`）から、最後の指示のあとに AI が書いた文章を読んで送る（読めなければ `last_assistant_message`）。Copilot CLI は `handoff/<id>-report.md` に書く。報告がそろうと `handoff/<id>-report.md` に残し、子を終了して報告の本文を親の Claude のターミナルに貼り付けて渡し、Daily の時間ブロックの進捗・残課題と関連タスクの更新を頼む。画面は Wiki に戻り、親のターミナルを開いて知らせを出す。子の AI が動いていなければすぐ、報告が来なければ240秒（`REPORT_WAIT`）で、報告なしとして親に渡す。
 
 ### 画面の決まり
 

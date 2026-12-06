@@ -72,6 +72,7 @@ class SessionStore:
     def __init__(self, path: Path, repos: tuple[Repo, ...], agents: tuple[TermProfile, ...]):
         self.path = path
         self.handoff_dir = path.parent / "handoff"
+        self.finish_command = ""  # 子の AI が自分の作業を終えるコマンド（ai_cli.py finish）
         self.repos = {r.id: r for r in repos}
         self.agents = {a.id: a for a in agents}
         self._lock = threading.Lock()
@@ -115,6 +116,7 @@ class SessionStore:
     def write_handoff(self, child: Child, related_text: str | None) -> str:
         """引き継ぎファイルを書き、その本文（最初の指示）を返す。"""
         repo = self.repos[child.repo]
+        agent = self.agents.get(child.agent)
         lines = [
             f"# 引き継ぎ：{child.title}",
             "",
@@ -136,6 +138,22 @@ class SessionStore:
             "- 個人情報・認証情報は扱わない。コミットと push は頼まれたときだけ。",
             "- 終わりの合図（「この作業を完了します」「中断します」）を受けたら、言われた形で報告する。",
             "",
+        ]
+        if self.finish_command:
+            reply = agent is None or reports_by_reply(agent.command)
+            lines += [
+                "## 作業の終え方",
+                "",
+                "利用者に「完了して」「終わって」「中断して」と言われたときは、次の順で終える"
+                "（ダッシュボードが作業記録を終え、報告を親に渡し、親が Wiki に記録する）。",
+                "",
+                f"1. `{self.finish_command}` を実行する（中断なら `--outcome paused`）。",
+                ("2. そのあと、この応答の最後に報告を Markdown で書く（ファイルには書かない）。" if reply
+                 else f"2. そのあと、報告を Markdown で {self.report_path(child)} に書く。"),
+                "   見出しは「## 結果」「## 変更したファイル」「## 残課題」「## 次にやること」。報告のあとは、それ以上の作業はしない。",
+                "",
+            ]
+        lines += [
             "まずリポジトリの様子を確かめ、進め方を短く示してから作業を始めてください。",
         ]
         text = "\n".join(lines) + "\n"
