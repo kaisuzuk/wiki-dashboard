@@ -27,7 +27,7 @@ import {
   type StartInput,
 } from "../worklog";
 import { setPaused, useWorkState } from "../workState";
-import { asPaused } from "./RecordBar";
+import { asPaused, NowCard } from "./NowCard";
 import { OutlookPanel } from "./OutlookPanel";
 import { same, Timeline, type Sel } from "./Timeline";
 
@@ -286,6 +286,7 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
         </button>
       </div>
       <div class="right-body">
+        <NowCard text={today?.text ?? null} now={now} />
         <OutlookPanel plan={today ? parsePlan(today.text) : []} now={now} />
 
         <div class="day-nav">

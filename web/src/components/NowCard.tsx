@@ -1,13 +1,13 @@
-/** 記録中の作業（ステータスバーの中）：割り込み・戻る・中断・終了。割り込みの始まりと終わりは親の Claude に伝える。 */
+/** 「いまの作業」（今日の時間のいちばん上の、高さの変わらない枠）：記録中の作業の割り込み・戻る・中断・終了。割り込みの始まりと終わりは親の Claude に伝える。 */
 import { useEffect, useState } from "preact/hooks";
 import { aiApi } from "../api";
 import { useAi } from "../ai";
 import { autoFocus } from "../focus";
 import { changeToday } from "../recordWork";
 import { setMain, setPaused, useWorkState, type Paused } from "../workState";
-import { baseTitle, hhmm, INTERRUPT, isInterrupt, startEntry, stopEntry, toMin, ymd, type LogBlock } from "../worklog";
+import { baseTitle, fromMin, hhmm, parseLog, running, INTERRUPT, isInterrupt, startEntry, stopEntry, toMin, ymd, type LogBlock } from "../worklog";
 
-type Props = { block: LogBlock | null; now: Date; onShowTime: () => void };
+type Props = { text: string | null; now: Date };
 type Form = { kind: "interrupt"; memo: string; note: string } | { kind: "end"; pause: boolean; progress: string; remaining: string };
 
 const unfilled = (v: string) => !v || v === "未記入";
@@ -17,7 +17,9 @@ export const asPaused = (b: LogBlock, at: string): Paused => ({
   title: baseTitle(b.title), meeting: b.meeting, related: b.related && b.related !== "なし" ? b.related : null, at, day: ymd(new Date()),
 });
 
-export function RecordBar({ block, now, onShowTime }: Props) {
+export function NowCard({ text, now }: Props) {
+  const block = text ? running(text) : null;
+  const last = text ? parseLog(text).filter((b) => b.end !== null).sort((a, b) => toMin(a.end!) - toMin(b.end!)).pop() ?? null : null;
   const { main } = useWorkState();
   const ai = useAi();
   const [form, setForm] = useState<Form | null>(null);
@@ -98,75 +100,106 @@ export function RecordBar({ block, now, onShowTime }: Props) {
     const info = asPaused(block, end);
     if (!(await run((t) => stopEntry(t, end, { progress, remaining, pause })))) return;
     setForm(null);
-    setMsg({ text: `${block.start}〜${end} ${block.title}${pause ? "（中断）" : ""} を記録しました` });
+    const shown = toMin(end) > toMin(block.start) ? end : fromMin(toMin(block.start) + 1);
+    setMsg({ text: `${block.start}〜${shown} ${block.title}${pause ? "（中断）" : ""} を記録しました` });
     if (pause && !isInterrupt(block.title)) setPaused((ps) => [info, ...ps.filter((p) => p.title !== info.title)]);
   };
 
   const keys = (e: KeyboardEvent) => e.key === "Escape" && setForm(null);
+  const label = inInterrupt ? "● 割り込み中" : block?.meeting ? "● 会議中" : "● 記録中";
+  const name = block ? (inInterrupt ? block.title.slice(INTERRUPT.length) || "割り込み" : block.title) : "";
 
-  if (form?.kind === "interrupt")
-    return (
-      <form class="recbar" onSubmit={(e) => (e.preventDefault(), interrupt(form.memo, form.note))} onKeyDown={keys}>
-        <input class="recbar-input" placeholder="割り込みの内容" value={form.memo} onInput={(e) => setForm({ ...form, memo: e.currentTarget.value })} ref={autoFocus} />
-        {!inInterrupt && <input class="recbar-input" placeholder="今の作業はどこまで" value={form.note} onInput={(e) => setForm({ ...form, note: e.currentTarget.value })} />}
-        <button type="submit" class="status-btn pri" disabled={busy}>
-          割り込む
-        </button>
-        <button type="button" class="status-btn" onClick={() => setForm(null)}>
-          やめる
-        </button>
-      </form>
-    );
-  if (form?.kind === "end")
-    return (
-      <form class="recbar" onSubmit={(e) => (e.preventDefault(), finish(form.pause, form.progress, form.remaining))} onKeyDown={keys}>
-        <span class="recbar-title">{block?.title}</span>
-        <input class="recbar-input" placeholder="進捗" value={form.progress} onInput={(e) => setForm({ ...form, progress: e.currentTarget.value })} ref={autoFocus} />
-        <input class="recbar-input" placeholder="残課題" value={form.remaining} onInput={(e) => setForm({ ...form, remaining: e.currentTarget.value })} />
-        <button type="submit" class="status-btn pri" disabled={busy}>
-          {form.pause ? "中断を記録" : "終了を記録"}
-        </button>
-        <button type="button" class="status-btn" onClick={() => setForm(null)}>
-          やめる
-        </button>
-      </form>
-    );
-
-  return (
-    <span class="recbar">
-      {block && (
-        <>
-          <button class={`status-btn rec${inInterrupt ? " interrupt" : ""}`} onClick={onShowTime} title="今日の時間を開く">
-            <span class="rec-dot">●</span> {inInterrupt ? "割り込み中" : block.meeting ? "会議中" : "記録中"} {block.start}〜{" "}
-            <span class="rec-title">{inInterrupt ? block.title.slice(INTERRUPT.length) || "割り込み" : block.title}</span>（{duration(elapsed)}）
-          </button>
-          <button class="status-btn" disabled={busy} onClick={() => setForm({ kind: "interrupt", memo: "", note: "" })}>
+  const body = !block ? (
+    <div class="now-idle">
+      <div class="now-idle-title">記録していません</div>
+      {last && (
+        <div class="rec-time" title={last.title}>
+          最後の記録：{last.end} {last.title}
+        </div>
+      )}
+    </div>
+  ) : (
+    <div class={`rec-card${block.meeting ? " meeting" : ""}${inInterrupt ? " interrupt" : ""}`}>
+      <div class="rec-label">{label}</div>
+      <div class="rec-title">{name}</div>
+      <div class="rec-time">
+        {block.start}〜（{duration(elapsed)}）
+      </div>
+      {form?.kind === "interrupt" ? (
+        <form class="rec-form" onSubmit={(e) => (e.preventDefault(), interrupt(form.memo, form.note))} onKeyDown={keys}>
+          <input placeholder="割り込みの内容" value={form.memo} onInput={(e) => setForm({ ...form, memo: e.currentTarget.value })} ref={autoFocus} />
+          {!inInterrupt && <input placeholder="今の作業はどこまで" value={form.note} onInput={(e) => setForm({ ...form, note: e.currentTarget.value })} />}
+          <div class="rec-btns">
+            <button type="button" class="btn" onClick={() => setForm(null)}>
+              やめる
+            </button>
+            <button type="submit" class="btn pri" disabled={busy}>
+              割り込む
+            </button>
+          </div>
+        </form>
+      ) : form?.kind === "end" ? (
+        <form class="rec-form" onSubmit={(e) => (e.preventDefault(), finish(form.pause, form.progress, form.remaining))} onKeyDown={keys}>
+          <input placeholder="進捗" value={form.progress} onInput={(e) => setForm({ ...form, progress: e.currentTarget.value })} ref={autoFocus} />
+          <input placeholder="残課題" value={form.remaining} onInput={(e) => setForm({ ...form, remaining: e.currentTarget.value })} />
+          <div class="rec-btns">
+            <button type="button" class="btn" onClick={() => setForm(null)}>
+              やめる
+            </button>
+            <button type="submit" class="btn pri" disabled={busy}>
+              {form.pause ? "中断を記録" : "終了を記録"}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div class="rec-btns">
+          <button class="btn" disabled={busy} onClick={() => setForm({ kind: "interrupt", memo: "", note: "" })}>
             割り込み
           </button>
+          <span class="fill" />
           {!inInterrupt && (
-            <button class="status-btn" disabled={busy} onClick={() => setForm({ kind: "end", pause: true, progress: "", remaining: "" })}>
+            <button class="btn" disabled={busy} onClick={() => setForm({ kind: "end", pause: true, progress: "", remaining: "" })}>
               中断
             </button>
           )}
-          <button class="status-btn" disabled={busy} onClick={() => setForm({ kind: "end", pause: false, progress: "", remaining: "" })}>
+          <button class={`btn${inInterrupt && main ? "" : " pri"}`} disabled={busy} onClick={() => setForm({ kind: "end", pause: false, progress: "", remaining: "" })}>
             終了
           </button>
-        </>
+        </div>
       )}
-      {main && (
-        <span class="recbar-back" title={backLine ? `${main.title}\n${backLine}` : main.title}>
-          <span class="recbar-back-label">戻る先{main.day !== ymd(now) ? `（${main.day.slice(5).replace("-", "/")}）` : ""}</span>
-          <span class="rec-title">{main.title}</span>
-          {backLine && <span class="recbar-note">{backLine}</span>}
-          <button class="status-btn pri" disabled={busy} onClick={goBack}>
-            戻る
-          </button>
-          <button class="status-btn" title="戻らない" onClick={() => setMain(null)}>
-            ×
-          </button>
-        </span>
+    </div>
+  );
+
+  return (
+    <section class="now">
+      <div class="now-head">
+        いまの作業
+        {msg && <span class={msg.warn ? "now-msg warn" : "now-msg"}>{msg.text}</span>}
+      </div>
+      {body}
+      {main && !form && (
+        <div class="rec-back">
+          <div class="rec-back-main">
+            <div class="rec-back-label">戻る先{main.day !== ymd(now) ? `（${main.day.slice(5).replace("-", "/")}）` : ""}</div>
+            <div class="rec-back-title" title={main.title}>
+              {main.title}
+            </div>
+            {backLine && (
+              <div class="rec-back-note" title={backLine}>
+                {backLine}
+              </div>
+            )}
+          </div>
+          <div class="rec-back-btns">
+            <button class="btn pri" disabled={busy} onClick={goBack}>
+              戻る
+            </button>
+            <button class="icon-btn" title="戻らない" onClick={() => setMain(null)}>
+              ×
+            </button>
+          </div>
+        </div>
       )}
-      {msg && <span class={msg.warn ? "memo-msg warn" : "memo-msg"}>{msg.text}</span>}
-    </span>
+    </section>
   );
 }

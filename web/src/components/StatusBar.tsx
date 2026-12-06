@@ -2,8 +2,6 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { api, ConflictError, type CreditItem, type MirrorStatus } from "../api";
 import { events } from "../events";
 import { appendMemo, countMemos, MEMO_PATH, oneLine } from "../memo";
-import { dailyPath, running, type LogBlock } from "../worklog";
-import { RecordBar } from "./RecordBar";
 
 type Props = {
   connected: boolean;
@@ -18,25 +16,6 @@ type Props = {
 
 const fmtTime = (sec: number | null) => (sec ? new Date(sec * 1000).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" }) : "");
 const fmtNum = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
-
-/** 記録中の作業：今日の Daily の作業ログから読む */
-function useRunning(): { block: LogBlock | null; now: Date } {
-  const [now, setNow] = useState(() => new Date());
-  const [block, setBlock] = useState<LogBlock | null>(null);
-  const path = dailyPath(now);
-  useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 30_000);
-    return () => clearInterval(t);
-  }, []);
-  useEffect(() => {
-    const load = () => api.readOrNull(path).then((f) => setBlock(f ? running(f.text) : null), () => undefined);
-    load();
-    return events.on((ev) => {
-      if (ev.type === "files" && ev.changes.some((c) => c.path === path)) load();
-    });
-  }, [path]);
-  return { block, now };
-}
 
 /** クレジット使用量（F-44）。取れないときは「取得不可」 */
 function useCredits(): [CreditItem[], () => void] {
@@ -184,7 +163,6 @@ function Memo({ onOpen }: { onOpen: (path: string) => void }) {
 export function StatusBar({ connected, wiki, mirror, unsaved, onUnsaved, onRunMirror, onOpen, onShowTime }: Props) {
   const conflicts = mirror?.conflicts?.length ?? 0;
   const last = mirror?.lastSync ? new Date(mirror.lastSync * 1000).toLocaleTimeString("ja-JP") : "未実行";
-  const { block, now } = useRunning();
   const [credits, refreshCredits] = useCredits();
   return (
     <footer class="status">
@@ -195,7 +173,6 @@ export function StatusBar({ connected, wiki, mirror, unsaved, onUnsaved, onRunMi
           未保存 {unsaved}件
         </button>
       )}
-      <RecordBar block={block} now={now} onShowTime={onShowTime} />
       <Memo onOpen={onOpen} />
       <span class="fill" />
       {credits.map((c) => (
