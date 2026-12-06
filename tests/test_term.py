@@ -102,3 +102,28 @@ def test_stop_ends_process_that_ignores_hup_and_keeps_writing(wiki):
 
     took, running = asyncio.run(run())
     assert not running and took < 8
+
+
+SLOW = ("import sys, time, tty\ntty.setraw(0)\nprint('ready', flush=True)\ntime.sleep(0.5)\n"
+        "n = 0\nwhile n < 48002:\n    n += len(sys.stdin.buffer.read1(4096))\nprint('total', n, flush=True)\n")
+
+
+def test_send_long_text_to_slow_reader(wiki, tmp_path):
+    """読む側が遅くても、長い文章（報告の受け渡し）を最後まで送る"""
+    import asyncio
+    from wikidash.term.session import Session
+    s = Session(TermProfile("slow", "Slow", (sys.executable, "-u", "-c", SLOW), wiki))
+
+    async def run():
+        s.start()
+        await asyncio.sleep(0.3)
+        ok = await s.send("あ" * 16000 + "xx")  # 48002 バイト
+        for _ in range(100):
+            if b"total 48002" in bytes(s.buffer):
+                break
+            await asyncio.sleep(0.05)
+        await s.stop()
+        return ok
+
+    assert asyncio.run(run())
+    assert b"total 48002" in bytes(s.buffer)

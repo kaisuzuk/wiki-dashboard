@@ -161,6 +161,25 @@ class Session:
         except OSError:
             pass
 
+    async def send(self, text: str, timeout: float = 20.0) -> bool:
+        """長い文章も最後まで送る。端末側が詰まったら、読まれるのを待って続きを送る（貼り付け・報告の受け渡し）。"""
+        if self.proc is None:
+            return False
+        data = text.encode("utf-8", "surrogateescape")
+        loop = asyncio.get_running_loop()
+        end = loop.time() + timeout
+        while data:
+            try:
+                n = os.write(self.proc.fd, data[:1024])
+                data = data[n:]
+            except BlockingIOError:
+                if loop.time() > end:
+                    return False
+                await asyncio.sleep(0.02)
+            except OSError:
+                return False
+        return True
+
     def resize(self, cols: int, rows: int) -> None:
         cols, rows = max(2, min(cols, 1000)), max(2, min(rows, 500))
         self.size = (cols, rows)

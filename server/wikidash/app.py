@@ -496,7 +496,7 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
                     continue
                 t = msg.get("t") if isinstance(msg, dict) else None
                 if t == "in" and isinstance(msg.get("d"), str):
-                    s.write(msg["d"])
+                    await s.send(msg["d"])  # 大きな貼り付けも最後まで送る
                 elif t == "resize":
                     c, r = size(msg)
                     if c and r:
@@ -672,7 +672,8 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         if parent is None or not parent.available():
             return False
         if parent.running:
-            parent.write("\x1b[200~" + text + "\x1b[201~")  # 改行を含むので貼り付けとして送る
+            if not await parent.send("\x1b[200~" + text + "\x1b[201~"):  # 改行を含むので貼り付けとして、最後まで送る
+                return False
             await asyncio.sleep(0.6)  # 貼り付けとして読まれたあとで送る
             parent.write("\r")
         else:
@@ -724,7 +725,7 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
             return JSON(sessions.describe())
         sessions.report_path(child).unlink(missing_ok=True)
         if not by_ai:
-            s.write(sessions.report_request(child))
+            await s.send(sessions.report_request(child))
             await asyncio.sleep(0.6)
             s.write("\r")
 
