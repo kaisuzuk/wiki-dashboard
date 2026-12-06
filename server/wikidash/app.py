@@ -240,6 +240,7 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
     if git.exists:
         git.init()  # 除外の設定をそろえる
     claude_turns: dict[str, dict] = {}  # 応答中の Claude Code（session_id → 始まりの tree）
+    parent_prompted = asyncio.Event()  # 親（Wiki）の AI が指示を受け取ったとき
     child_turns: dict[str, dict] = {}  # 応答中の子セッションの AI（子の id → 始まりの tree）
     turns_dir = state_dir / "repo-turns"  # 子セッションの AI の応答ごとの変更（<子の id>.jsonl）
 
@@ -674,8 +675,17 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         if parent.running:
             if not await parent.send("\x1b[200~" + text + "\x1b[201~"):  # 改行を含むので貼り付けとして、最後まで送る
                 return False
-            await asyncio.sleep(0.6)  # 貼り付けとして読まれたあとで送る
-            parent.write("\r")
+            # 貼り付けが取り込まれたあとで Enter を送る。親の応答が始まった（UserPromptSubmit のフックが来た）と分かるまで、
+            # 間をあけて押し直す（大きな貼り付けは取り込みに時間がかかり、早すぎる Enter は読み捨てられる）
+            parent_prompted.clear()
+            for wait in (1.0, 2.0, 3.0, 4.0):
+                await asyncio.sleep(wait)
+                parent.write("\r")
+                try:
+                    await asyncio.wait_for(parent_prompted.wait(), 2.0)
+                    break
+                except TimeoutError:
+                    continue
         else:
             parent.once_args = prompt_args(parent.profile.command, text)
             parent.start()
@@ -941,6 +951,8 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
             return err(400, "bad_body")
         event, sid = body.get("hook_event_name"), str(body.get("session_id") or "")
         child = sessions.get(str(body.get("child") or ""))
+        if child is None and event == "UserPromptSubmit" and in_wiki(body.get("cwd")):
+            parent_prompted.set()  # 親の AI が指示を受け取った（報告の Enter が届いた）
         if child is not None:
             try:
                 await asyncio.to_thread(child_turn, child, event, body)

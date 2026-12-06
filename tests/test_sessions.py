@@ -247,3 +247,31 @@ def test_child_finishes_by_itself(make, monkeypatch):
         assert _wait_gone(store, cid)
     monkeypatch.delenv("WIKIDASH_CHILD", raising=False)
     assert ai_cli.main(["1", "finish"]) == 1  # 子セッションの外では使えない（WIKIDASH_CHILD がない）
+
+
+def test_report_is_submitted_to_parent(make, monkeypatch, wiki):
+    """報告を親に貼り付けたあと、親の応答が始まるまで Enter を押す"""
+    from wikidash.term.session import Session
+    sent: list[tuple[str, str]] = []
+
+    async def send(self, text, timeout=20.0):
+        sent.append((self.profile.id, text))
+        return True
+    monkeypatch.setattr(Session, "available", lambda self: True)
+    monkeypatch.setattr(Session, "running", property(lambda self: True))
+    monkeypatch.setattr(Session, "send", send)
+    monkeypatch.setattr(Session, "write", lambda self, data: sent.append((self.profile.id, data)))
+    with make() as c:
+        cid = c.post("/api/sessions", json={"repo": "sample", "agent": "claude", "title": "x"}, headers=W).json()["created"]
+        c.post(f"/api/sessions/{cid}/finish", json={"outcome": "done", "by": "ai"}, headers=W)
+        c.post("/api/claude/hook", json={"hook_event_name": "Stop", "session_id": "k", "child": cid, "cwd": "/tmp", "message": "## 結果\n直した"}, headers=W)
+        import time
+        for _ in range(60):
+            if any(t == "\r" and sid == "claude" for sid, t in sent):
+                break
+            time.sleep(0.05)
+        c.post("/api/claude/hook", json={"hook_event_name": "UserPromptSubmit", "session_id": "p", "cwd": str(wiki), "prompt": "報告"}, headers=W)
+        time.sleep(2.5)
+        to_parent = [t for sid, t in sent if sid == "claude"]
+        assert "## 結果\n直した" in to_parent[0] and to_parent[0].startswith("\x1b[200~")
+        assert to_parent.count("\r") == 1  # 親が受け取ったら押し直さない
