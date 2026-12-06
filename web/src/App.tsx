@@ -1,4 +1,3 @@
-import type { ComponentChildren } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { api, baseName, diffTab, parseDiffTab, type DiffSpec, type MirrorStatus } from "./api";
 import { DiffView, diffLabel } from "./components/DiffView";
@@ -18,6 +17,7 @@ import { RepoGitPanel, useRepoChanges } from "./components/RepoPanels";
 import { refreshSessions, setSessions, useSessions } from "./sessions";
 import { startWork, stopWork } from "./recordWork";
 import { AiPanel } from "./components/AiPanel";
+import { SidePane } from "./components/SidePane";
 import { STATE_LABEL, useAi } from "./ai";
 import type { AiState } from "./api";
 import { sessionApi, type Child } from "./api";
@@ -66,31 +66,6 @@ function loadLayout(): Layout {
     /* 初回 */
   }
   return { right: true, current: WIKI, views: { [WIKI]: emptyView(WIKI) } };
-}
-
-const SIDE_MIN = 220;
-
-/** 右のパネルの枠。左の縁をドラッグで幅を変える（中身で幅は変わらない） */
-function SidePane({ width, onWidth, children }: { width: number; onWidth: (w: number | undefined) => void; children: ComponentChildren }) {
-  const drag = (e: PointerEvent) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const move = (ev: PointerEvent) => onWidth(Math.round(Math.max(SIDE_MIN, Math.min(window.innerWidth * 0.6, width + startX - ev.clientX))));
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      document.body.classList.remove("resizing-x");
-    };
-    document.body.classList.add("resizing-x");
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-  return (
-    <div class="side-pane" style={{ width: `${width}px` }}>
-      <div class="side-grip" onPointerDown={drag} onDblClick={() => onWidth(undefined)} title="ドラッグで幅を変える（ダブルクリックで元の幅）" />
-      {children}
-    </div>
-  );
 }
 
 export function App() {
@@ -290,7 +265,8 @@ export function App() {
   };
 
   const toggleRight = () => setLayout((l) => ({ ...l, right: !l.right }));
-  const toggleAi = () => setLayout((l) => ({ ...l, ai: !l.ai }));
+  /** AI の作業はターミナルの右に出す。閉じたターミナルで開くときはターミナルも開く */
+  const toggleAi = () => setLayout((l) => (l.ai && l.term ? { ...l, ai: false } : { ...l, ai: true, term: true }));
   /** AI の作業パネルから：そのセッションに切り替えて、その AI のターミナルを開く */
   const openAiSession = (session: string, term: string) => {
     setLayout((l) => {
@@ -380,7 +356,7 @@ export function App() {
         <button class={`toggle${layout.term ? " on" : ""}`} onClick={toggleTerm} title="Ctrl+`">
           ターミナル
         </button>
-        <button class={`toggle${layout.ai ? " on" : ""}`} onClick={toggleAi}>
+        <button class={`toggle${layout.ai && layout.term ? " on" : ""}`} onClick={toggleAi}>
           AI の作業
           {aiBusy.length > 0 && <span class={`toggle-badge${aiBusy.some((i) => i.state === "waiting") ? " warn" : ""}`}>{aiBusy.length}</span>}
         </button>
@@ -457,14 +433,16 @@ export function App() {
               onActive={(id) => !child && updateView(WIKI, (v) => ({ ...v, termTab: id }))}
               onHeight={(h) => setLayout((l) => ({ ...l, termH: h }))}
               onClose={toggleTerm}
+              side={
+                layout.ai && (
+                  <SidePane width={layout.aiW ?? 300} onWidth={(w) => setLayout((l) => ({ ...l, aiW: w }))}>
+                    <AiPanel current={cur === NEW ? "" : isWiki ? "wiki" : cur} onClose={toggleAi} onOpen={openAiSession} onOpenFile={openFile} />
+                  </SidePane>
+                )
+              }
             />
           )}
         </div>
-        {layout.ai && (
-          <SidePane width={layout.aiW ?? 300} onWidth={(w) => setLayout((l) => ({ ...l, aiW: w }))}>
-            <AiPanel current={cur === NEW ? "" : isWiki ? "wiki" : cur} onClose={toggleAi} onOpen={openAiSession} onOpenFile={openFile} />
-          </SidePane>
-        )}
         {layout.right && (
           <SidePane width={layout.rightW ?? 320} onWidth={(w) => setLayout((l) => ({ ...l, rightW: w }))}>
             <RightSidebar prefill={prefill} onClose={toggleRight} onOpen={openFile} activePath={activeFile} />
