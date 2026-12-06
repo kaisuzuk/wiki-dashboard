@@ -1,4 +1,4 @@
-/** 作業記録の、画面だけに持つ状態（割り込みの戻る先と中断中の一覧）。ステータスバーと「今日の時間」で共有し、localStorage に覚える。 */
+/** 作業記録の、画面だけに持つ状態（割り込みの戻る先と中断中の一覧）。右サイドバーで共有し、localStorage に覚える。 */
 import { useEffect, useState } from "preact/hooks";
 import type { StartInput } from "./worklog";
 

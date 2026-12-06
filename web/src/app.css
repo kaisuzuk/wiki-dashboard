@@ -105,7 +105,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .note-error { color: var(--warn); margin: 8px 0; }
 .note-raw { font-family: "Cascadia Mono", Consolas, "BIZ UDGothic", monospace; font-size: 13px; line-height: 1.6; white-space: pre-wrap; margin: 0; }
 
-/* 右サイドバー：今日の時間 */
+/* 右サイドバー：いまの作業と「いま」「スケジュール」のタブ */
 .side-pane { position: relative; flex: none; display: flex; min-width: 0; min-height: 0; }
 .side-grip { position: absolute; top: 0; bottom: 0; left: -3px; width: 7px; cursor: ew-resize; z-index: 3; }
 .side-grip:hover { background: color-mix(in srgb, var(--accent) 35%, transparent); }
@@ -119,6 +119,27 @@ body.resizing-x iframe, body.resizing-x .xterm { pointer-events: none; }
 .right-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .right-body > section { flex: none; }
 .right-body > section.rec-section { max-height: 30%; overflow: auto; }
+.right-tabs { flex: none; display: flex; border-bottom: 1px solid var(--line); background: #eef1f6; }
+.right-tabs button { flex: 1; border: 0; background: none; font: inherit; font-size: 13px; font-weight: 700; color: var(--sub); padding: 7px 0; cursor: pointer; }
+.right-tabs button.on { background: var(--pane); color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
+.right-body.np { overflow: auto; }
+.np-sec { flex: none; padding: 8px 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+.np-sec.later { opacity: 0.5; }
+.np-head { font-size: 12px; font-weight: 700; color: var(--sub); margin-bottom: 2px; }
+.np-none { font-size: 12px; color: var(--sub); }
+.np-row { display: flex; align-items: center; gap: 8px; font-size: 13px; min-height: 26px; }
+.np-row a.btn { text-decoration: none; }
+.np-row.first .np-time, .np-row.first .np-title { font-weight: 700; }
+.np-time { flex: none; color: var(--sub); font-size: 12px; font-variant-numeric: tabular-nums; }
+.np-row.first .np-time { color: var(--ink, #1f2937); }
+.np-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.np-left { flex: none; font-size: 12px; color: var(--sub); white-space: nowrap; }
+.np-left.soon { color: var(--warn); font-weight: 700; }
+.np-what { flex: none; white-space: nowrap; }
+.np-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--accent); }
+.np-dot.warn { background: var(--warn); }
+.np-count { flex: none; font-weight: 700; }
+.right-body .ol { border-top: 1px solid var(--line); border-bottom: 0; }
 .rec { padding: 4px 12px 10px; border-bottom: 1px solid var(--line); }
 .rec-form { display: flex; flex-direction: column; gap: 6px; }
 .rec-form input:not([type]) { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }

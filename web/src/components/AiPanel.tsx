@@ -113,7 +113,7 @@ function Ask({ item }: { item: AiItem }) {
   );
 }
 
-/** 右の「AI の作業」パネル（F-15〜F-17）。今日の時間と並べて開ける。 */
+/** 右の「AI の作業」パネル（F-15〜F-17）。右サイドバーと並べて開ける。 */
 export function AiPanel({ current, onClose, onOpen, onOpenFile }: Props) {
   const items = useAi();
   const [now, setNow] = useState(Date.now());

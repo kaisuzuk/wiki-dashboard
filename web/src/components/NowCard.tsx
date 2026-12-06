@@ -1,4 +1,4 @@
-/** 「いまの作業」（今日の時間のいちばん上の、高さの変わらない枠）：記録中の作業の割り込み・戻る・中断・終了。割り込みの始まりと終わりは親の Claude に伝える。 */
+/** 「いまの作業」（右サイドバーのいちばん上の、高さの変わらない枠）：記録中の作業の割り込み・戻る・中断・終了。割り込みの始まりと終わりは親の Claude に伝える。 */
 import { useEffect, useState } from "preact/hooks";
 import { aiApi } from "../api";
 import { useAi } from "../ai";

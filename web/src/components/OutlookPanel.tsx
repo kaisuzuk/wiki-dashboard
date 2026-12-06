@@ -4,23 +4,57 @@ import { api, type OutlookStatus } from "../api";
 import { events } from "../events";
 import { toMin, type PlanItem } from "../worklog";
 
-type Props = { plan: PlanItem[]; now: Date };
-
 const at = (sec: number) => new Date(sec * 1000).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
 
-/** 次の会議と、Outlook の予定の取り込み。トークンはサーバーのメモリにだけ置く。 */
-export function OutlookPanel({ plan, now }: Props) {
+/** Outlook の接続状態（右サイドバーで1つだけ読む） */
+export function useOutlook(): [OutlookStatus | null, (s: OutlookStatus) => void] {
   const [st, setSt] = useState<OutlookStatus | null>(null);
-  const [open, setOpen] = useState(false);
-  const [token, setToken] = useState("");
-  const [busy, setBusy] = useState(false);
-
   useEffect(() => {
     api.outlook().then(setSt, () => undefined);
     return events.on((ev) => {
       if (ev.type === "outlook") setSt((s) => ({ ...ev, demo: s?.demo }));
     });
   }, []);
+  return [st, setSt];
+}
+
+const left = (m: number) => (m >= 60 ? `あと${Math.floor(m / 60)}時間${m % 60}分` : `あと${m}分`);
+
+/** このあとの会議：今の会議と、これから始まる予定（3件まで） */
+export function Meetings({ plan, now, st }: { plan: PlanItem[]; now: Date; st: OutlookStatus | null }) {
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const items = plan.filter((p) => toMin(p.start) > nowMin || (p.end !== null && toMin(p.start) <= nowMin && nowMin < toMin(p.end))).slice(0, 3);
+  return (
+    <section class="np-sec">
+      <div class="np-head">このあとの会議</div>
+      {items.length === 0 && <div class="np-none">今日はこのあとの予定はありません</div>}
+      {items.map((p, i) => {
+        const m = toMin(p.start) - nowMin;
+        const teams = st?.events.find((e) => e.start === p.start && e.title === p.title)?.teams;
+        return (
+          <div class={`np-row${i === 0 ? " first" : ""}`} key={`${p.start} ${p.title}`}>
+            <span class="np-time">{p.start}</span>
+            <span class="np-title" title={p.title}>
+              {p.title}
+            </span>
+            {i === 0 && <span class={`np-left${m <= 10 ? " soon" : ""}`}>{m <= 0 ? "会議中" : left(m)}</span>}
+            {teams && (
+              <a class="btn small pri" href={teams} target="_blank" rel="noopener noreferrer">
+                Teams
+              </a>
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+/** Outlook の予定の取り込み。トークンはサーバーのメモリにだけ置く。 */
+export function OutlookPanel({ st, setSt }: { st: OutlookStatus | null; setSt: (s: OutlookStatus) => void }) {
+  const [open, setOpen] = useState(false);
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
 
   const run = async (f: () => Promise<OutlookStatus>) => {
     setBusy(true);
@@ -33,32 +67,8 @@ export function OutlookPanel({ plan, now }: Props) {
     }
   };
 
-  // 次の会議：今の会議か、これから始まる最初の予定
-  const nowMin = now.getHours() * 60 + now.getMinutes();
-  const next = plan.find((p) => toMin(p.start) > nowMin || (p.end !== null && toMin(p.start) <= nowMin && nowMin < toMin(p.end)));
-  const teams = next && st?.events.find((e) => e.start === next.start && e.title === next.title)?.teams;
-  const left = next ? toMin(next.start) - nowMin : 0;
-
   return (
     <section class="ol">
-      {next ? (
-        <div class={`ol-next${left <= 10 ? " soon" : ""}`}>
-          <span class="ol-next-label">{left <= 0 ? "会議中" : "次の会議"}</span>
-          <span class="ol-next-time">{next.start}</span>
-          <span class="ol-next-title" title={next.title}>
-            {next.title}
-          </span>
-          <span class="ol-next-left">{left > 0 ? (left >= 60 ? `あと${Math.floor(left / 60)}時間${left % 60}分` : `あと${left}分`) : ""}</span>
-          {teams && (
-            <a class="btn small pri" href={teams} target="_blank" rel="noopener noreferrer">
-              Teams
-            </a>
-          )}
-        </div>
-      ) : (
-        <div class="ol-next none">今日はこのあとの予定はありません</div>
-      )}
-
       <div class="ol-status">
         <span class={`ol-dot${st?.connected ? " ok" : st?.expired ? " ng" : ""}`} />
         {st?.connected ? (

@@ -11,7 +11,6 @@ type Props = {
   onUnsaved: () => void;
   onRunMirror: () => void;
   onOpen: (path: string) => void;
-  onShowTime: () => void;
 };
 
 const fmtTime = (sec: number | null) => (sec ? new Date(sec * 1000).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" }) : "");
@@ -160,7 +159,7 @@ function Memo({ onOpen }: { onOpen: (path: string) => void }) {
   );
 }
 
-export function StatusBar({ connected, wiki, mirror, unsaved, onUnsaved, onRunMirror, onOpen, onShowTime }: Props) {
+export function StatusBar({ connected, wiki, mirror, unsaved, onUnsaved, onRunMirror, onOpen }: Props) {
   const conflicts = mirror?.conflicts?.length ?? 0;
   const last = mirror?.lastSync ? new Date(mirror.lastSync * 1000).toLocaleTimeString("ja-JP") : "未実行";
   const [credits, refreshCredits] = useCredits();

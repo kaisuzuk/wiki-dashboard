@@ -28,10 +28,11 @@ import {
 } from "../worklog";
 import { setPaused, useWorkState } from "../workState";
 import { asPaused, NowCard } from "./NowCard";
-import { OutlookPanel } from "./OutlookPanel";
+import { AiNotices } from "./AiNotices";
+import { Meetings, OutlookPanel, useOutlook } from "./OutlookPanel";
 import { same, Timeline, type Sel } from "./Timeline";
 
-type Props = { onClose: () => void; onOpen: (path: string) => void; activePath: string | null };
+type Props = { onOpen: (path: string) => void; onOpenAi: (session: string, term: string) => void; activePath: string | null };
 /** あとから入れる1件（実績か予定） */
 export type Draft = { kind: "actual" | "plan"; start: string; end: string; title: string; meeting: boolean; related: string; progress: string };
 type Option = { path: string; label: string };
@@ -63,8 +64,13 @@ export async function loadOptions(): Promise<Option[]> {
 
 const duration = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}時間${m % 60}分` : `${m}分`);
 
-/** 今日の時間：作業記録の開始・終了・中断（F-38）と、予定・実績のタイムライン（F-39）。 */
-export function RightSidebar({ onClose, onOpen, activePath }: Props) {
+const TAB = "wikidash.rightTab";
+
+/** 右サイドバー：いちばん上に「いまの作業」（F-38）を固定し、その下を「いま」（会議・AI の知らせ・中断中）と「スケジュール」（予定・実績のタイムライン、F-39）のタブで切り替える。 */
+export function RightSidebar({ onOpen, onOpenAi, activePath }: Props) {
+  const [tab, setTabRaw] = useState<"now" | "sched">(() => (localStorage.getItem(TAB) === "sched" ? "sched" : "now"));
+  const setTab = (t: "now" | "sched") => (localStorage.setItem(TAB, t), setTabRaw(t));
+  const [outlook, setOutlook] = useOutlook();
   const [now, setNow] = useState(() => new Date());
   const [offset, setOffset] = useState(0); // 表示する日（今日からの日数）
   const [today, setToday] = useState<FileData | null>(null);
@@ -278,91 +284,112 @@ export function RightSidebar({ onClose, onOpen, activePath }: Props) {
 
   return (
     <aside class="right" onKeyDown={onKey}>
-      <div class="right-head">
-        <span class="pane-title">今日の時間</span>
-        <span class="fill" />
-        <button class="icon-btn" title="閉じる" onClick={onClose}>
-          ×
+      <NowCard text={today?.text ?? null} now={now} />
+      <nav class="right-tabs">
+        <button class={tab === "now" ? "on" : ""} onClick={() => setTab("now")}>
+          いま
         </button>
-      </div>
-      <div class="right-body">
-        <NowCard text={today?.text ?? null} now={now} />
-        <OutlookPanel plan={today ? parsePlan(today.text) : []} now={now} />
-
-        <div class="day-nav">
-          <button class="icon-btn" title="前の日" onClick={() => setOffset((o) => o - 1)}>
-            ‹
-          </button>
-          <button class="day-label" title="今日に戻る" onClick={() => setOffset(0)}>
-            {day.getMonth() + 1}/{day.getDate()}（{WEEK[day.getDay()]}）{offset === 0 && <span class="day-today">今日</span>}
-          </button>
-          <button class="icon-btn" title="次の日" onClick={() => setOffset((o) => o + 1)}>
-            ›
-          </button>
-        </div>
-        <div class="seg view-seg">
-          <button class={`seg-btn${view === "actual" ? " on" : ""}`} onClick={() => setView("actual")}>
-            実績
-          </button>
-          <button class={`seg-btn${view === "plan" ? " on" : ""}`} onClick={() => setView("plan")}>
-            予定
-          </button>
-        </div>
-
-        <Timeline
-          view={view}
-          plan={plan}
-          blocks={blocks}
-          now={now}
-          isToday={offset === 0}
-          busy={busy}
-          ready={loaded}
-          selected={selected && selected.kind === view ? selected : null}
-          onSelect={(s) => (setSelected(s), setCursor(null), setDraft(null))}
-          cursor={cursor}
-          onCursor={setCursor}
-          onCopyDrag={copyDrag}
-          onCreate={(m, e) => (setSelected(null), setCursor(null), setDraft(blank(m, e)))}
-          onRetime={retimeBlock}
-          draft={draft && draft.kind === view ? draft : null}
-          editor={draft && <DraftForm draft={draft} options={relatedOptions} busy={busy} onChange={setDraft} onSave={save} onCancel={() => setDraft(null)} />}
-        />
-
-        <StaleRunning today={now} busy={busy} onStop={(target, change) => mutate(target, change)} />
-        {paused.length > 0 && (
-          <section class="rec-section">
-            <div class="rec-head">中断中</div>
-            {paused.map((p) => (
-              <div class="rec-row" key={p.title}>
-                <span class="rec-row-title" title={p.title}>
-                  {p.meeting ? "会議 " : ""}
-                  {p.title}
-                </span>
-                <span class="rec-row-time">{p.day && p.day !== ymd(now) ? `${p.day.slice(5).replace("-", "/")} ` : ""}{p.at}</span>
-                <button class="btn small" disabled={busy} onClick={() => resume(p)}>
-                  再開
-                </button>
-                <button class="icon-btn" title="一覧から外す" onClick={() => setPaused((ps) => ps.filter((x) => x.title !== p.title))}>
-                  ×
-                </button>
-              </div>
-            ))}
+        <button class={tab === "sched" ? "on" : ""} onClick={() => setTab("sched")}>
+          スケジュール
+        </button>
+      </nav>
+      {tab === "now" ? (
+        <div class="right-body np">
+          <StaleRunning today={now} busy={busy} onStop={(target, change) => mutate(target, change)} />
+          <Meetings plan={today ? parsePlan(today.text) : []} now={now} st={outlook} />
+          <AiNotices now={now} onOpen={onOpenAi} />
+          {paused.length > 0 && (
+            <section class="np-sec">
+              <div class="np-head">中断中</div>
+              {paused.map((p) => (
+                <div class="np-row" key={p.title}>
+                  <span class="np-title" title={p.title}>
+                    {p.meeting ? "会議 " : ""}
+                    {p.title}
+                  </span>
+                  <span class="np-time">{p.day && p.day !== ymd(now) ? `${p.day.slice(5).replace("-", "/")} ` : ""}{p.at}</span>
+                  <button class="btn small" disabled={busy} onClick={() => resume(p)}>
+                    再開
+                  </button>
+                  <button class="icon-btn" title="一覧から外す" onClick={() => setPaused((ps) => ps.filter((x) => x.title !== p.title))}>
+                    ×
+                  </button>
+                </div>
+              ))}
+            </section>
+          )}
+          {error && <div class="rec-error">{error}</div>}
+          <section class="np-sec later">
+            <div class="np-head">次にやるタスク</div>
+            <div class="np-none">—</div>
           </section>
-        )}
-        {error && <div class="rec-error">{error}</div>}
-
-        <div class="sched-foot">
-          <div class="sched-total">
-            <span class="dot work" />
-            作業 {duration(total.work)}
-            <span class="dot meeting" />
-            会議 {duration(total.meeting)}
-          </div>
-          <button class="link-btn" onClick={() => shown && onOpen(viewPath)} disabled={!shown}>
-            この日の Daily を開く
-          </button>
+          <section class="np-sec later">
+            <div class="np-row">
+              <span class="np-title">記録の付け忘れ</span>
+              <span class="np-count">—</span>
+            </div>
+            <div class="np-row">
+              <span class="np-title">新しく届いた情報</span>
+              <span class="np-count">—</span>
+            </div>
+          </section>
         </div>
-      </div>
+      ) : (
+        <div class="right-body">
+          <div class="day-nav">
+            <button class="icon-btn" title="前の日" onClick={() => setOffset((o) => o - 1)}>
+              ‹
+            </button>
+            <button class="day-label" title="今日に戻る" onClick={() => setOffset(0)}>
+              {day.getMonth() + 1}/{day.getDate()}（{WEEK[day.getDay()]}）{offset === 0 && <span class="day-today">今日</span>}
+            </button>
+            <button class="icon-btn" title="次の日" onClick={() => setOffset((o) => o + 1)}>
+              ›
+            </button>
+          </div>
+          <div class="seg view-seg">
+            <button class={`seg-btn${view === "actual" ? " on" : ""}`} onClick={() => setView("actual")}>
+              実績
+            </button>
+            <button class={`seg-btn${view === "plan" ? " on" : ""}`} onClick={() => setView("plan")}>
+              予定
+            </button>
+          </div>
+
+          <Timeline
+            view={view}
+            plan={plan}
+            blocks={blocks}
+            now={now}
+            isToday={offset === 0}
+            busy={busy}
+            ready={loaded}
+            selected={selected && selected.kind === view ? selected : null}
+            onSelect={(s) => (setSelected(s), setCursor(null), setDraft(null))}
+            cursor={cursor}
+            onCursor={setCursor}
+            onCopyDrag={copyDrag}
+            onCreate={(m, e) => (setSelected(null), setCursor(null), setDraft(blank(m, e)))}
+            onRetime={retimeBlock}
+            draft={draft && draft.kind === view ? draft : null}
+            editor={draft && <DraftForm draft={draft} options={relatedOptions} busy={busy} onChange={setDraft} onSave={save} onCancel={() => setDraft(null)} />}
+          />
+          {error && <div class="rec-error">{error}</div>}
+
+          <div class="sched-foot">
+            <div class="sched-total">
+              <span class="dot work" />
+              作業 {duration(total.work)}
+              <span class="dot meeting" />
+              会議 {duration(total.meeting)}
+            </div>
+            <button class="link-btn" onClick={() => shown && onOpen(viewPath)} disabled={!shown}>
+              この日の Daily を開く
+            </button>
+          </div>
+          <OutlookPanel st={outlook} setSt={setOutlook} />
+        </div>
+      )}
     </aside>
   );
 }

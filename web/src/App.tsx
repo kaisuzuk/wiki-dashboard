@@ -42,7 +42,7 @@ type Layout = {
   ai?: boolean;
   term?: boolean;
   termH?: number;
-  /** 右の「今日の時間」と「AI の作業」の幅（px） */
+  /** 右サイドバーと「AI の作業」の幅（px） */
   rightW?: number;
   aiW?: number;
   /** 今のセッション：wiki・new・子セッションの id */
@@ -256,7 +256,6 @@ export function App() {
       return { ...v, tabs, active };
     });
 
-  const toggleRight = () => setLayout((l) => ({ ...l, right: !l.right }));
   /** AI の作業はターミナルの右に出す。閉じたターミナルで開くときはターミナルも開く */
   const toggleAi = () => setLayout((l) => (l.ai && l.term ? { ...l, ai: false } : { ...l, ai: true, term: true }));
   /** AI の作業パネルから：そのセッションに切り替えて、その AI のターミナルを開く */
@@ -352,9 +351,6 @@ export function App() {
           AI の作業
           {aiBusy.length > 0 && <span class={`toggle-badge${aiBusy.some((i) => i.state === "waiting") ? " warn" : ""}`}>{aiBusy.length}</span>}
         </button>
-        <button class={`toggle${layout.right ? " on" : ""}`} onClick={toggleRight}>
-          今日の時間
-        </button>
       </header>
       <div class="body">
         <nav class="activity">
@@ -435,11 +431,9 @@ export function App() {
             />
           )}
         </div>
-        {layout.right && (
-          <SidePane width={layout.rightW ?? 320} onWidth={(w) => setLayout((l) => ({ ...l, rightW: w }))}>
-            <RightSidebar onClose={toggleRight} onOpen={openFile} activePath={activeFile} />
-          </SidePane>
-        )}
+        <SidePane width={layout.rightW ?? 320} onWidth={(w) => setLayout((l) => ({ ...l, rightW: w }))}>
+          <RightSidebar onOpen={openFile} onOpenAi={openAiSession} activePath={activeFile} />
+        </SidePane>
       </div>
       <StatusBar
         connected={connected}
@@ -449,7 +443,6 @@ export function App() {
         onUnsaved={() => (switchTo(WIKI), setLeft("git"))}
         onRunMirror={() => api.runMirror().then(refreshMirror)}
         onOpen={openFile}
-        onShowTime={() => setLayout((l) => ({ ...l, right: true }))}
       />
     </div>
   );
