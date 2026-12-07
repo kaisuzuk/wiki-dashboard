@@ -23,6 +23,7 @@ import * as groups from "./groups";
 import { QuickOpen } from "./components/QuickOpen";
 import { SearchPanel } from "./components/SearchPanel";
 import { recent } from "./search";
+import { OPEN_PARENT, TWEET_FOCUS } from "./tweets";
 import type { Group, Groups } from "./groups";
 
 const HOME = "home";
@@ -113,6 +114,19 @@ export function App() {
   };
 
   /** 外の作業が終わったら（ai_cli.py done）：Wiki に戻り、報告を受け取った親の AI のターミナルを開く */
+  /** 親の Claude のターミナルを開く（つぶやきの整理） */
+  const openParent = () => {
+    setLayout((l) => {
+      const w = l.views[WIKI] ?? emptyView(WIKI);
+      return { ...l, current: WIKI, term: true, views: { ...l.views, [WIKI]: { ...w, termTab: "claude" } } };
+    });
+    setTimeout(() => window.dispatchEvent(new Event(TERM_FOCUS)), 80);
+  };
+  useEffect(() => {
+    window.addEventListener(OPEN_PARENT, openParent);
+    return () => window.removeEventListener(OPEN_PARENT, openParent);
+  }, []);
+
   const workDone = (ev: { title: string; outcome: "done" | "paused"; report: boolean; delivered: boolean }) => {
     setLayout((l) => {
       const w = l.views[WIKI] ?? emptyView(WIKI);
@@ -280,6 +294,11 @@ export function App() {
       if (key === "p") {
         e.preventDefault();
         setQuick(true);
+        return;
+      }
+      if (key === "i") {
+        e.preventDefault();
+        window.dispatchEvent(new Event(TWEET_FOCUS));
         return;
       }
       if (key === "f" || key === "h") {

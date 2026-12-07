@@ -1,8 +1,10 @@
 import { autoFocus } from "../focus";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { api, ConflictError, type FileData } from "../api";
 import { events } from "../events";
 import { reveal } from "../search";
+import { Tweets } from "./Tweets";
+import { TWEET_FOCUS } from "../tweets";
 import {
   addEntry,
   addPlan,
@@ -71,6 +73,8 @@ const TAB = "wikidash.rightTab";
 /** 右サイドバー：いちばん上に「いまの作業」（F-38）を固定し、その下を「いま」（会議・AI の知らせ・中断中）と「スケジュール」（予定・実績のタイムライン、F-39）のタブで切り替える。 */
 export function RightSidebar({ onOpen, onOpenAi, activePath }: Props) {
   const [tab, setTabRaw] = useState<"now" | "sched">(() => (localStorage.getItem(TAB) === "sched" ? "sched" : "now"));
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
   const setTab = (t: "now" | "sched") => (localStorage.setItem(TAB, t), setTabRaw(t));
   const [outlook, setOutlook] = useOutlook();
   const [now, setNow] = useState(() => new Date());
@@ -87,6 +91,18 @@ export function RightSidebar({ onOpen, onOpenAi, activePath }: Props) {
   const [cursor, setCursor] = useState<Cursor | null>(null);
   const [clip, setClip] = useState<Clip | null>(null);
   const [undos, setUndos] = useState<Undo[]>([]);
+
+  // Ctrl/⌘+I：「いま」タブに切り替えてつぶやきの欄へ
+  useEffect(() => {
+    const go = () => {
+      if (tabRef.current !== "now") {
+        setTab("now");
+        setTimeout(() => window.dispatchEvent(new Event(TWEET_FOCUS)), 30);
+      }
+    };
+    window.addEventListener(TWEET_FOCUS, go);
+    return () => window.removeEventListener(TWEET_FOCUS, go);
+  }, []);
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 30_000);
@@ -324,20 +340,7 @@ export function RightSidebar({ onOpen, onOpenAi, activePath }: Props) {
             </section>
           )}
           {error && <div class="rec-error">{error}</div>}
-          <section class="np-sec later">
-            <div class="np-head">次にやるタスク</div>
-            <div class="np-none">—</div>
-          </section>
-          <section class="np-sec later">
-            <div class="np-row">
-              <span class="np-title">記録の付け忘れ</span>
-              <span class="np-count">—</span>
-            </div>
-            <div class="np-row">
-              <span class="np-title">新しく届いた情報</span>
-              <span class="np-count">—</span>
-            </div>
-          </section>
+          <Tweets now={now} onOpen={onOpen} />
         </div>
       ) : (
         <div class="right-body">
