@@ -37,6 +37,7 @@ from .review import Review, is_auto
 from . import search as searching
 from .ai_status import AiStatus
 from . import worklog
+from . import tweets as tweeting
 from . import lint as linting
 from .wiki.git import GitError, WikiGit
 from .term import TermManager
@@ -436,6 +437,17 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         except ValueError:
             since = dt.date.today() - dt.timedelta(days=60)
         return JSON({"files": await asyncio.to_thread(collect_home, store, since)})
+
+    async def tweets_list(_: Request) -> Response:
+        """直近のつぶやき（Daily の「## つぶやき」）。"""
+        return JSON({"items": await asyncio.to_thread(tweeting.collect, store, dt.date.today())})
+
+    async def tweets_sort(_: Request) -> Response:
+        """未整理のつぶやきを、親の Claude と対話で整理する。画面は親のターミナルを開く。"""
+        items = [i for i in await asyncio.to_thread(tweeting.collect, store, dt.date.today()) if i["to"] is None]
+        if not items:
+            return err(400, "empty")
+        return JSON({"delivered": await to_parent(tweeting.sort_message(items)), "count": len(items)})
 
     async def outlook_status(_: Request) -> Response:
         return JSON({**outlook.status(), "demo": config.outlook_demo})
@@ -972,6 +984,8 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         Route("/api/mirror", mirror_status, methods=["GET"]),
         Route("/api/mirror/run", mirror_run, methods=["POST"]),
         Route("/api/home", home, methods=["GET"]),
+        Route("/api/tweets", tweets_list, methods=["GET"]),
+        Route("/api/tweets/sort", tweets_sort, methods=["POST"]),
         Route("/api/outlook", outlook_status, methods=["GET"]),
         Route("/api/outlook/token", outlook_token, methods=["PUT"]),
         Route("/api/outlook/token", outlook_clear, methods=["DELETE"]),

@@ -5,6 +5,7 @@ import { reveal } from "../search";
 import { choices, dateChange, inventory, setFields, type Change, type FixGroup } from "../inventory";
 import { events } from "../events";
 import { addDays, DAYS, md, readItems, RULES, triage, type Entry, type HomeFile, type Line, type Triage } from "../home";
+import { sortWithClaude, useTweets } from "../tweets";
 import { ymd } from "../worklog";
 
 type Props = { onOpen: (path: string) => void; onOpenBeside?: (path: string) => void; review?: number; onReview?: () => void };
@@ -41,6 +42,8 @@ export function Home({ onOpen, onOpenBeside, review = 0, onReview }: Props) {
     return () => (off(), clearTimeout(timer), clearInterval(tick));
   }, []);
 
+  const tweets = useTweets();
+  const unsorted = (tweets ?? []).filter((t) => !t.to).length;
   const items = useMemo(() => (files ? readItems(files, today) : []), [files, today]);
   const t = useMemo(() => triage(items, today), [items, today]);
   const fixes = useMemo(() => inventory(items, today, lint), [items, today, lint]);
@@ -54,6 +57,11 @@ export function Home({ onOpen, onOpenBeside, review = 0, onReview }: Props) {
           {m}月{d}日<span class="home-dow">（{dow(today)}）</span>
         </h1>
         <p class="home-summary">{files ? summary(t) : "読み込み中…"}</p>
+        {unsorted > 0 && (
+          <button class="home-ai tw-has" title="Wiki の Claude と1件ずつ整理する" onClick={() => sortWithClaude()}>
+            未整理のつぶやき {unsorted}件
+          </button>
+        )}
         <button class={`home-ai${review ? " has" : ""}`} onClick={onReview}>
           AI の確認待ち {review}件
         </button>
