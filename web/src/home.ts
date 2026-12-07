@@ -3,11 +3,11 @@
  *
  * Task と案件は、冒頭（最初の `## ` より前）の箇条書き `- 項目: 値` で管理情報を持つ。
  *   - 状態:   planned / doing / waiting / done / dropped（未着手・進行中・待ち・完了・中止も読む）
- *   - 期限:   YYYY-MM-DD（YYYY/MM/DD も読む）
+ *   - 期限:   YYYY-MM-DD（YYYY/MM/DD も読む）。`YYYY-MM-DD（仮）` は仮の期限、`なし`・`なし（理由）` は期限なし
  *   - 予定日: その日に手を付けるつもりの日
  *   - 案件:   タスクが属する案件へのリンク
  *   - 待ち:   誰の・何の返事を待っているか
- *   - 確認日: 待ちの相手に確認し直す日
+ *   - 確認日: 待ちの相手に確認し直す日（次回確認日も読む）
  *
  * 判定の条件と日数は RULES にまとめ、画面の「判定の条件」にもそのまま出す。
  */
@@ -26,6 +26,8 @@ export type Item = {
   status: Status | null;
   statusRaw: string;
   due: string | null;
+  /** 期限が `YYYY-MM-DD（仮）` */
+  dueTentative: boolean;
   planned: string | null;
   followUp: string | null;
   waitingFor: string;
@@ -73,6 +75,7 @@ const ALIAS: Record<string, string> = {
   プロジェクト: "案件",
   待ち先: "待ち",
   待ち相手: "待ち",
+  次回確認日: "確認日",
 };
 const STATUS: Record<string, Status> = {
   planned: "planned",
@@ -80,6 +83,7 @@ const STATUS: Record<string, Status> = {
   未着手: "planned",
   予定: "planned",
   doing: "doing",
+  active: "doing",
   進行中: "doing",
   作業中: "doing",
   対応中: "doing",
@@ -111,9 +115,9 @@ export function readMeta(text: string): { title: string | null; fields: Record<s
   return { title, fields };
 }
 
-/** 2026-12-04 / 2026/12/4 を YYYY-MM-DD にする。空なら null、読めなければ undefined。 */
+/** 2026-12-04 / 2026/12/4 を YYYY-MM-DD にする。空・`なし`・`なし（理由）` なら null、読めなければ undefined。 */
 export function parseDate(v: string | undefined): string | null | undefined {
-  if (!v || v === "なし" || v === "-") return null;
+  if (!v || v === "-" || /^なし(\s*[（(].*)?$/.test(v.trim())) return null;
   const m = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/.exec(v.trim());
   if (!m) return undefined;
   return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
@@ -184,6 +188,7 @@ export function readItems(files: HomeFile[], today: string): Item[] {
       status,
       statusRaw: raw,
       due: parseDate(fields["期限"]) ?? null,
+      dueTentative: /^\S+\s*[（(]仮[)）]/.test(fields["期限"] ?? ""),
       planned: parseDate(fields["予定日"]) ?? null,
       followUp: parseDate(fields["確認日"]) ?? null,
       waitingFor: fields["待ち"] ?? "",
@@ -200,11 +205,14 @@ export const md = (d: string) => d.slice(5).replace("-", "/");
 
 const open = (i: Item) => i.status !== "done" && i.status !== "dropped";
 
-function dueNote(due: string, today: string): { note: string; level?: "warn" } {
-  const d = daysBetween(today, due);
-  if (d < 0) return { note: `期限切れ ${-d}日`, level: "warn" };
-  if (d === 0) return { note: "今日が期限", level: "warn" };
-  return { note: `あと${d}日（${md(due)}）` };
+/** 期限の表示。仮の期限には「仮」を付ける */
+export const dueLabel = (i: Item) => `${md(i.due!)}${i.dueTentative ? "（仮）" : ""}`;
+
+function dueNote(i: Item, today: string): { note: string; level?: "warn" } {
+  const d = daysBetween(today, i.due!);
+  if (d < 0) return { note: i.dueTentative ? `仮の期限を${-d}日過ぎた` : `期限切れ ${-d}日`, level: "warn" };
+  if (d === 0) return { note: i.dueTentative ? "今日が仮の期限" : "今日が期限", level: "warn" };
+  return { note: `あと${d}日（${dueLabel(i)}）` };
 }
 
 const byDue = (a: Entry, b: Entry) => (a.item.due ?? "9999").localeCompare(b.item.due ?? "9999") || a.item.title.localeCompare(b.item.title);
@@ -219,10 +227,10 @@ export function classify(items: Item[], today: string): Section[] {
     // 今やること
     if (isTask && (i.status === "doing" || (i.status === "planned" && i.planned === today))) {
       const why = i.status === "doing" ? "進行中" : "予定日が今日";
-      s.now.push({ item: i, note: i.due ? `${why} · 期限 ${md(i.due)}` : why });
+      s.now.push({ item: i, note: i.due ? `${why} · 期限 ${dueLabel(i)}` : why });
     }
     // 期限
-    if (open(i) && i.due && i.due <= addDays(today, DAYS.due)) s.due.push({ item: i, ...dueNote(i.due, today), days: daysBetween(today, i.due) });
+    if (open(i) && i.due && i.due <= addDays(today, DAYS.due)) s.due.push({ item: i, ...dueNote(i, today), days: daysBetween(today, i.due) });
     // 他者待ち
     if (i.status === "waiting") {
       const days = daysBetween(i.lastActive, today);
@@ -248,8 +256,9 @@ export function classify(items: Item[], today: string): Section[] {
     const reasons: string[] = [];
     if (!i.statusRaw) reasons.push("状態が書かれていない");
     else if (!i.status) reasons.push(`状態「${i.statusRaw}」が読めない`);
-    if (i.fields["期限"] && parseDate(i.fields["期限"]) === undefined) reasons.push(`期限「${i.fields["期限"]}」が日付として読めない`);
-    if (i.fields["予定日"] && parseDate(i.fields["予定日"]) === undefined) reasons.push(`予定日「${i.fields["予定日"]}」が日付として読めない`);
+    if (open(i) && i.fields["期限"] && parseDate(i.fields["期限"]) === undefined)
+      reasons.push(i.fields["期限"] === "未確認" ? "期限が未確認" : `期限「${i.fields["期限"]}」が日付として読めない`);
+    if (open(i) && i.fields["予定日"] && parseDate(i.fields["予定日"]) === undefined) reasons.push(`予定日「${i.fields["予定日"]}」が日付として読めない`);
     if (i.status === "waiting") {
       if (i.followUp && i.followUp <= today) reasons.push(`確認日（${md(i.followUp)}）が来た`);
       else if (!i.followUp && daysBetween(i.lastActive, today) >= DAYS.waitingQuiet) reasons.push(`${daysBetween(i.lastActive, today)}日 動きがない待ち`);
@@ -299,7 +308,7 @@ export function triage(items: Item[], today: string): Triage {
     const st = stalled.get(i.path);
     if (st) return { item: i, note: st.note, warn: true };
     const parts = [i.status === "done" ? "完了" : i.status === "doing" ? "進行中" : i.planned === today ? "予定日が今日" : i.status ? STATUS_LABEL[i.status] : ""];
-    if (i.due) parts.push(i.due === today ? "今日が期限" : `期限 ${md(i.due)}`);
+    if (i.due) parts.push(i.due === today ? (i.dueTentative ? "今日が仮の期限" : "今日が期限") : `期限 ${dueLabel(i)}`);
     if (i.loggedToday) parts.push("今日 記録あり");
     return { item: i, note: parts.filter(Boolean).join("　"), warn: i.due === today };
   });
@@ -313,7 +322,7 @@ export function triage(items: Item[], today: string): Triage {
     r.rank = Math.min(r.rank, rank);
     reasons.set(e.item.path, r);
   };
-  for (const e of sec.due) if ((e.days ?? 1) <= 0) add(e, e.days === 0 ? "今日が期限" : `期限を${-e.days!}日過ぎた`, 0);
+  for (const e of sec.due) if ((e.days ?? 1) <= 0) add(e, e.days === 0 ? (e.item.dueTentative ? "今日が仮の期限" : "今日が期限") : e.item.dueTentative ? `仮の期限を${-e.days!}日過ぎた` : `期限を${-e.days!}日過ぎた`, 0);
   for (const e of sec.stalled) add(e, e.note, 1);
   for (const e of sec.check) add(e, e.note, 2);
   const attention = [...reasons.values()]

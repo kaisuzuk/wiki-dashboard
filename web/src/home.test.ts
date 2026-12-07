@@ -22,6 +22,28 @@ describe("管理情報", () => {
     expect(parseDate("2026/12/9")).toBe("2026-12-09");
     expect(parseDate("来週")).toBeUndefined();
     expect(parseDate("")).toBeNull();
+    expect(parseDate("なし")).toBeNull();
+    expect(parseDate("なし（定例）")).toBeNull();
+    expect(parseDate("2026-12-20（仮）")).toBe("2026-12-20");
+  });
+
+  it("次回確認日を確認日として、active を doing として読む", () => {
+    const [i] = readItems([{ path: "2_projects/X/README.md", text: "# X\n\n- 状態: active\n- 次回確認日: 2026-12-08\n", mtime: OLD }], TODAY);
+    expect(i).toMatchObject({ status: "doing", followUp: "2026-12-08" });
+  });
+});
+
+describe("期限の書き方（仮・なし・未確認）", () => {
+  const NOW = new Date(2026, 11, 5).getTime() / 1000;
+  const item = (due: string, status = "planned") => ({ path: `3_tasks/${due}.md`, text: `# ${due}\n\n- 状態: ${status}\n- 期限: ${due}\n`, mtime: NOW });
+  const check = (files: HomeFile[]) => classify(readItems(files, TODAY), TODAY).find((x) => x.key === "check")!.entries.map((e) => [e.item.title, e.note]);
+  it("なし・なし（理由）は期限なし、未確認は要確認、完了・中止は対象外", () => {
+    expect(check([item("なし"), item("なし（定例）"), item("未確認"), item("未確認", "done")])).toEqual([["未確認", "期限が未確認"]]);
+  });
+  it("仮の期限は「仮」を付け、過ぎたら「仮の期限を過ぎた」と出す", () => {
+    const r = triage(readItems([item("2026-12-01（仮）"), item("2026-12-09（仮）", "doing")], TODAY), TODAY);
+    expect(r.attention.map((l) => l.note)).toEqual(["仮の期限を4日過ぎた"]);
+    expect(r.today.map((l) => l.note)).toEqual(["進行中　期限 12/09（仮）"]);
   });
 });
 

@@ -1,6 +1,6 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { fromMin, toMin, type LogBlock, type PlanItem } from "../worklog";
+import { fromMin, toMin, unfilled, type LogBlock, type PlanItem } from "../worklog";
 
 type Kind = "actual" | "plan";
 /** 空いているところを押した位置（Ctrl+V で貼る先の列と時刻） */
@@ -40,10 +40,10 @@ type Lane = { col: number; cols: number; span: number };
 const PX = 1.2; // 1分あたりの高さ（1時間 72px）
 const STEP = 5;
 const MIN_H = 18; // ブロックのいちばん低い高さ
+const UNKNOWN_SPAN = 30; // 終了時刻が分からないブロックを出す長さ（分）
 const ONE_LINE = 34; // これより低いブロックは時刻と名前を1行にする
 const EDITOR_H = 180; // 入れる欄のおおよその高さ（下にはみ出すなら上に出す）
 const snap = (m: number) => Math.round(m / STEP) * STEP;
-const unfilled = (v: string) => !v || v === "未記入";
 
 /** 重なるものを横に並べる：表示上の上端・下端で重なりをまとめ、列を割り当てる */
 /** 位置の計算の誤差（px）。端がちょうど接するものは重ならないとみなす */
@@ -128,7 +128,7 @@ export function Timeline({ plan, blocks, now, isToday, busy, ready, selected, on
   const box = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const nowMin = now.getHours() * 60 + now.getMinutes();
-  const endOf = (b: LogBlock, s: number) => (b.end !== null ? toMin(b.end) : isToday ? Math.max(nowMin, s + 1) : s);
+  const endOf = (b: LogBlock, s: number) => (b.end !== null ? toMin(b.end) : b.endUnknown ? s + UNKNOWN_SPAN : isToday ? Math.max(nowMin, s + 1) : s);
 
   const times = [...plan.flatMap((p) => [p.start, p.end ?? p.start]), ...blocks.flatMap((b) => [b.start, b.end ?? b.start]), ...(draft ? [draft.start, draft.end] : [])].map(toMin);
   const from = Math.min(8, ...times.map((t) => Math.floor(t / 60))) * 60;
@@ -152,6 +152,8 @@ export function Timeline({ plan, blocks, now, isToday, busy, ready, selected, on
     const e = b.end === null ? null : toMin(b.end);
     if (drag?.key !== key || !drag.moved || drag.copy) return { start: s, end: e };
     const d = drag.delta;
+    // 終了時刻が分からないものは、下の端のドラッグで終了時刻を決める。ほかは開始だけを動かす
+    if (b.endUnknown) return drag.mode === "end" ? { start: s, end: Math.max(snap(s + UNKNOWN_SPAN + d), s + STEP) } : { start: snap(s + d), end: null };
     if (e === null) return { start: Math.min(snap(s + d), nowMin), end: null }; // 記録中は開始だけ
     if (drag.mode === "move") {
       const ns = snap(s + d);
@@ -345,21 +347,21 @@ export function Timeline({ plan, blocks, now, isToday, busy, ready, selected, on
           return (
             <div
               key={`b${key}`}
-              class={`sched-item actual${over.has(b) ? " over" : ""}${b.meeting ? " meeting" : ""}${b.end === null ? " running" : ""}${active ? " dragging" : ""}${saving?.key === key ? " saving" : ""}${one ? " one" : ""}${same(selected, "actual", b) ? " selected" : ""}`}
+              class={`sched-item actual${over.has(b) ? " over" : ""}${b.meeting ? " meeting" : ""}${b.end === null && !b.endUnknown ? " running" : ""}${active ? " dragging" : ""}${saving?.key === key ? " saving" : ""}${one ? " one" : ""}${same(selected, "actual", b) ? " selected" : ""}`}
               style={active ? { ...place("actual", g.top, g.h), paddingTop: undefined } : place("actual", g.top, g.h, lane.get(b), pad.get(b))}
-              title={`${b.start}〜${b.end ?? ""} ${b.title}\n進捗: ${b.progress || "未記入"}`}
-              onPointerDown={(e) => down(e, b, b.end === null ? "start" : "move")}
+              title={`${b.start}〜${b.end ?? (b.endUnknown ? "（終了時刻未記録）" : "")} ${b.title}\n進捗: ${b.progress || "未記入"}`}
+              onPointerDown={(e) => down(e, b, b.end === null && !b.endUnknown ? "start" : "move")}
               onPointerMove={move}
               onPointerUp={() => up(b, key)}
               onPointerCancel={() => setDrag(null)}
             >
               <span class="grip top" onPointerDown={(e) => down(e, b, "start")} onPointerMove={move} onPointerUp={() => up(b, key)} />
-              <span class="sched-time">{one ? fromMin(v.start) : `${fromMin(v.start)}〜${v.end === null ? "" : fromMin(v.end)}`}</span>
+              <span class="sched-time">{one ? fromMin(v.start) : `${fromMin(v.start)}〜${v.end === null ? "" : b.endUnknown && !active ? "?" : fromMin(v.end)}`}</span>
               <span class="sched-title">
-                {unfilled(b.progress) && !b.meeting && b.end !== null && <span class="badge" title="進捗が未記入" />}
+                {unfilled(b.progress) && !b.meeting && (b.end !== null || b.endUnknown) && <span class="badge" title="進捗が未記入" />}
                 {b.title}
               </span>
-              {b.end !== null && <span class="grip bottom" onPointerDown={(e) => down(e, b, "end")} onPointerMove={move} onPointerUp={() => up(b, key)} />}
+              {(b.end !== null || b.endUnknown) && <span class="grip bottom" onPointerDown={(e) => down(e, b, "end")} onPointerMove={move} onPointerUp={() => up(b, key)} />}
             </div>
           );
         })}

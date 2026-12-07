@@ -2,7 +2,7 @@ import { useEffect, useState } from "preact/hooks";
 import { aiApi, api, baseName, type AiItem } from "../api";
 import { elapsed, STATE_LABEL, useAi } from "../ai";
 import { events } from "../events";
-import { dailyPath, parseLog } from "../worklog";
+import { dailyPath, parseLog, unfilled } from "../worklog";
 
 type Props = {
   current: string; // 今のセッション（wiki か子の id）
@@ -34,7 +34,7 @@ function useSmallTasks(items: AiItem[]): Small[] {
       const daily = dailyPath(new Date());
       const d = await api.readOrNull(daily).catch(() => null);
       for (const b of d ? parseLog(d.text) : []) {
-        if (b.end && (!b.progress || b.progress === "未記入"))
+        if (b.end && unfilled(b.progress))
           out.push({ key: `d:${b.line}`, label: `進捗を書く：${b.title}`, sub: `${b.start}〜${b.end} の作業記録`, path: daily });
       }
       for (const path of related) {

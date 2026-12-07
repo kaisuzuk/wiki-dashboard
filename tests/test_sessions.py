@@ -346,3 +346,12 @@ def test_worklog_never_zero_minutes():
     from wikidash import worklog
     t = worklog.start_entry("# d\n\n## 作業ログ\n", "10:00", "A", None)
     assert "### 10:00〜10:01 A" in worklog.stop_entry(t, "10:00")
+
+
+def test_worklog_working_and_unknown_end():
+    from wikidash import worklog
+    t = worklog.start_entry("# d\n\n## 作業ログ\n", "10:00", "A", None)
+    assert "- 進捗: 作業中" in t
+    assert "### 10:00〜10:30 A\n\n- 関連: なし\n- 進捗: 未記入" in worklog.stop_entry(t, "10:30")
+    for h in ("### 09:00〜 B（終了時刻未記録）", "### 09:00〜（終了時刻未記録） B"):
+        assert worklog.running(f"# d\n\n## 作業ログ\n\n{h}\n\n- 進捗: 未記入\n") is None

@@ -9,18 +9,27 @@
  *   - 進捗: …
  *   - 残課題: …
  *
- * 記録中の作業は終了時刻のない見出し（`### HH:MM〜 作業名`）で書き、終了時に時刻を入れる。
+ * 記録中の作業は終了時刻のない見出し（`### HH:MM〜 作業名`）と `- 進捗: 作業中` で書き、終了時に時刻を入れる。
+ * 進捗を入れずに終えたときは `未記入` にする。
+ * 終了時刻が分からないまま閉じたものは `### HH:MM〜 作業名（終了時刻未記録）` で、記録中とは読まない。
  * 専用のデータファイルは持たず、記録中かどうかも Daily から読み取る。
  */
 
 export const LOG_HEADING = "## 作業ログ";
 const EMPTY = "未記入";
-const HEADING = /^### (\d{1,2}:\d{2})\s*[〜～~\-–]\s*(\d{1,2}:\d{2})?\s+(.+?)\s*$/;
+const WORKING = "作業中";
+const UNKNOWN_END = "（終了時刻未記録）";
+const HEADING = /^### (\d{1,2}:\d{2})\s*[〜～~\-–]\s*(\d{1,2}:\d{2})?(?:\s*(（終了時刻未記録）))?\s+(.+?)\s*$/;
+
+/** 進捗・残課題が埋まっていない（未記入・記録中の「作業中」・空） */
+export const unfilled = (v: string) => !v || v === EMPTY || v === WORKING;
 const FIELD = /^- (種別|関連|進捗|残課題):\s*(.*)$/;
 
 export type LogBlock = {
   start: string;
-  end: string | null; // null は記録中
+  end: string | null; // null は記録中か、終了時刻が分からないまま閉じたもの（endUnknown）
+  /** 見出しに「（終了時刻未記録）」がある。記録中とは読まない */
+  endUnknown: boolean;
   title: string;
   meeting: boolean;
   related: string;
@@ -116,7 +125,10 @@ export function parseLog(text: string): LogBlock[] {
     if (!m) continue;
     let j = i + 1;
     while (j < sec.end && !/^#{1,3} /.test(lines[j])) j++;
-    const b: LogBlock = { start: m[1], end: m[2] ?? null, title: m[3], meeting: false, related: "", progress: "", remaining: "", line: i, endLine: j };
+    let title = m[4];
+    const endUnknown = !m[2] && (!!m[3] || title.endsWith(UNKNOWN_END));
+    if (title.endsWith(UNKNOWN_END)) title = title.slice(0, -UNKNOWN_END.length).trim();
+    const b: LogBlock = { start: m[1], end: m[2] ?? null, endUnknown, title, meeting: false, related: "", progress: "", remaining: "", line: i, endLine: j };
     for (let k = i + 1; k < j; k++) {
       const f = FIELD.exec(lines[k]);
       if (!f) continue;
@@ -132,7 +144,7 @@ export function parseLog(text: string): LogBlock[] {
 }
 
 export function running(text: string): LogBlock | null {
-  const open = parseLog(text).filter((b) => b.end === null);
+  const open = parseLog(text).filter((b) => b.end === null && !b.endUnknown);
   return open[open.length - 1] ?? null;
 }
 
@@ -159,7 +171,7 @@ export function stopEntry(text: string, time: string, input: StopInput = {}): st
     lines.splice(last + 1, 0, `- ${name}: ${v}`);
     b.endLine++;
   };
-  set("進捗", input.progress);
+  set("進捗", input.progress || (b.progress === WORKING ? EMPTY : undefined));
   set("残課題", input.remaining);
   return lines.join("\n");
 }
@@ -170,7 +182,7 @@ export function startEntry(text: string, time: string, input: StartInput): strin
   if (!title) throw new Error("作業名が空です");
   const lines = stopEntry(text, time).split("\n");
   const sec = ensureSection(lines);
-  return insertBlock(lines, sec, sec.end, blockLines(time, null, title, input.meeting, input.related, EMPTY, EMPTY));
+  return insertBlock(lines, sec, sec.end, blockLines(time, null, title, input.meeting, input.related, WORKING, EMPTY));
 }
 
 /** 「## 作業ログ」の範囲。なければ下書きの節の前（なければ最後）に作る。 */
@@ -289,7 +301,7 @@ export function retime(text: string, target: { start: string; end: string | null
   const b = parseLog(text).find((x) => x.start === target.start && x.end === target.end && x.title === target.title);
   if (!b) throw new Error("ブロックが見つかりません");
   const lines = text.split("\n");
-  lines[b.line] = `### ${start}〜${end ?? ""} ${b.title}`;
+  lines[b.line] = end === null && b.endUnknown ? `### ${start}〜 ${b.title}${UNKNOWN_END}` : `### ${start}〜${end ?? ""} ${b.title}`;
   return lines.join("\n");
 }
 

@@ -757,7 +757,7 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         msg = (f"子セッションの作業「{child.title}」（リポジトリ {repo.name if repo else child.repo}）が{'完了' if done else '中断'}しました。"
                + (f"子の報告：\n\n{report.read_text(encoding='utf-8', errors='replace').strip()}\n\nこの報告をもとに、" if has_report
                   else "報告は書かれませんでした。作業の内容が分かる範囲で、")
-               + f"今日の Daily（{daily_path(dt.date.today())}）の作業ログの「{block}」の時間ブロックの「進捗」と「残課題」を書いてください。"
+               + f"今日の Daily（{daily_path(dt.date.today())}）の作業ログの「{block}」の時間ブロックの「進捗」と「残課題」を、Wiki の Skill「work-session」の「終了」に従って書いてください。"
                + (f"関連するタスク {child.related} の{'状態を done にし、' if done else ''}メモに結果を1〜2行で足してください。" if child.related else "")
                + "書いたら、何をしたかを短く教えてください。")
         delivered = await to_parent(msg)

@@ -49,7 +49,7 @@ describe("作業ログ", () => {
   it("開始すると、作業ログの最後に記録中のブロックを足す", () => {
     const t = startEntry(DAILY, "10:05", { title: "検索APIの改修", meeting: false, related: "[検索APIの改修](../../3_tasks/検索APIの改修.md)" });
     expect(t).toContain(
-      "- 残課題: なし\n\n### 10:05〜 検索APIの改修\n\n- 関連: [検索APIの改修](../../3_tasks/検索APIの改修.md)\n- 進捗: 未記入\n- 残課題: 未記入\n\n## 下書き（M365 Copilot日報）",
+      "- 残課題: なし\n\n### 10:05〜 検索APIの改修\n\n- 関連: [検索APIの改修](../../3_tasks/検索APIの改修.md)\n- 進捗: 作業中\n- 残課題: 未記入\n\n## 下書き（M365 Copilot日報）",
     );
     expect(running(t)).toMatchObject({ start: "10:05", end: null, title: "検索APIの改修" });
   });
@@ -60,6 +60,24 @@ describe("作業ログ", () => {
     expect(t).toContain("### 10:05〜11:40 検索APIの改修\n\n- 関連: なし\n- 進捗: 解析を追加\n- 残課題: 未記入\n");
     expect(running(t)).toBeNull();
     expect(stopEntry(t, "12:00")).toBe(t);
+  });
+
+  it("進捗を入れずに終えると「作業中」を「未記入」にする", () => {
+    let t = startEntry(DAILY, "10:05", { title: "作業A", meeting: false, related: null });
+    expect(parseLog(t).pop()!.progress).toBe("作業中");
+    t = stopEntry(t, "10:30");
+    expect(t).toContain("### 10:05〜10:30 作業A\n\n- 関連: なし\n- 進捗: 未記入\n");
+  });
+
+  it("「（終了時刻未記録）」は記録中と読まない。時刻を入れると外れる", () => {
+    for (const h of ["### 10:00〜 作業A（終了時刻未記録）", "### 10:00〜（終了時刻未記録） 作業A"]) {
+      const t = `# d\n\n## 作業ログ\n\n${h}\n\n- 関連: なし\n- 進捗: 未記入\n- 残課題: 未記入\n`;
+      const [b] = parseLog(t);
+      expect(b).toMatchObject({ start: "10:00", end: null, endUnknown: true, title: "作業A" });
+      expect(running(t)).toBeNull();
+      expect(retime(t, b, "10:05", null)).toContain("### 10:05〜 作業A（終了時刻未記録）\n");
+      expect(retime(t, b, "10:00", "11:00")).toContain("### 10:00〜11:00 作業A\n");
+    }
   });
 
   it("会議は種別を書く", () => {
@@ -88,20 +106,20 @@ describe("作業ログ", () => {
   it("作業ログの節がなければ下書きの前に作る", () => {
     const t = startEntry("# 2026-12-05\n\n## 予定\n\n## 下書き（M365 Copilot日報）\n", "09:00", { title: "作業A", meeting: false, related: null });
     expect(t).toBe(
-      "# 2026-12-05\n\n## 予定\n\n## 作業ログ\n\n### 09:00〜 作業A\n\n- 関連: なし\n- 進捗: 未記入\n- 残課題: 未記入\n\n## 下書き（M365 Copilot日報）\n",
+      "# 2026-12-05\n\n## 予定\n\n## 作業ログ\n\n### 09:00〜 作業A\n\n- 関連: なし\n- 進捗: 作業中\n- 残課題: 未記入\n\n## 下書き（M365 Copilot日報）\n",
     );
   });
 
   it("テンプレートから作った空の Daily に書ける", () => {
     const t = startEntry(newDaily("# {{date}}\n\n## 予定\n\n## 作業ログ\n\n## 下書き（M365 Copilot日報）\n", "2026-12-05"), "09:00", { title: "作業A", meeting: false, related: null });
     expect(t).toBe(
-      "# 2026-12-05\n\n## 予定\n\n## 作業ログ\n\n### 09:00〜 作業A\n\n- 関連: なし\n- 進捗: 未記入\n- 残課題: 未記入\n\n## 下書き（M365 Copilot日報）\n",
+      "# 2026-12-05\n\n## 予定\n\n## 作業ログ\n\n### 09:00〜 作業A\n\n- 関連: なし\n- 進捗: 作業中\n- 残課題: 未記入\n\n## 下書き（M365 Copilot日報）\n",
     );
   });
 
   it("作業ログが最後の節でも書ける", () => {
     const t = startEntry("# d\n\n## 作業ログ\n", "09:00", { title: "作業A", meeting: false, related: null });
-    expect(t).toBe("# d\n\n## 作業ログ\n\n### 09:00〜 作業A\n\n- 関連: なし\n- 進捗: 未記入\n- 残課題: 未記入\n");
+    expect(t).toBe("# d\n\n## 作業ログ\n\n### 09:00〜 作業A\n\n- 関連: なし\n- 進捗: 作業中\n- 残課題: 未記入\n");
   });
 });
 

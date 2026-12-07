@@ -5,12 +5,11 @@ import { useAi } from "../ai";
 import { autoFocus } from "../focus";
 import { changeToday } from "../recordWork";
 import { setMain, setPaused, useWorkState, type Paused } from "../workState";
-import { baseTitle, fromMin, hhmm, parseLog, running, INTERRUPT, isInterrupt, startEntry, stopEntry, toMin, ymd, type LogBlock } from "../worklog";
+import { baseTitle, fromMin, hhmm, parseLog, running, INTERRUPT, isInterrupt, startEntry, stopEntry, toMin, unfilled, ymd, type LogBlock } from "../worklog";
 
 type Props = { text: string | null; now: Date };
 type Form = { kind: "interrupt"; memo: string; note: string } | { kind: "end"; pause: boolean; progress: string; remaining: string };
 
-const unfilled = (v: string) => !v || v === "未記入";
 const duration = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}時間${m % 60}分` : `${m}分`);
 
 export const asPaused = (b: LogBlock, at: string): Paused => ({
