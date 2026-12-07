@@ -76,7 +76,7 @@ export function scrollToRange(range: Range) {
 /** 検索結果の行（1 始まり）へ移って、しばらく色を付ける */
 export function revealInDom(root: Element, line: number, text: string) {
   let range: Range | null = null;
-  const pre = root.querySelector("pre.repo-code, pre.note-raw");
+  const pre = root.querySelector("pre.note-raw");
   const node = pre?.firstChild;
   const lineEls = pre?.querySelectorAll(":scope > .ln");
   if (lineEls?.length) {

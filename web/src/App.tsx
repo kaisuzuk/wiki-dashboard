@@ -7,11 +7,11 @@ import { useGitStatus } from "./gitStatus";
 import { events } from "./events";
 import { Explorer } from "./components/Explorer";
 import { Home } from "./components/Home";
+import { startWork } from "./recordWork";
 import { NoteView } from "./components/NoteView";
 import { RightSidebar } from "./components/RightSidebar";
 import { StatusBar } from "./components/StatusBar";
 import { TERM_FOCUS, TerminalPanel } from "./components/TerminalPanel";
-import { NewWork } from "./components/NewWork";
 import { AiPanel } from "./components/AiPanel";
 import { SidePane } from "./components/SidePane";
 import { STATE_LABEL, useAi } from "./ai";
@@ -27,7 +27,6 @@ import type { Group, Groups } from "./groups";
 
 const HOME = "home";
 const WIKI = "wiki"; // 親セッション（Wiki）
-const NEW = "new"; // 新しい作業（作業記録を始める）の画面
 const STORE_KEY = "wikidash.layout";
 
 /** セッションごとの画面の状態（左右のエディターグループとそのタブ、左サイドバー、ターミナルのタブ） */
@@ -85,7 +84,6 @@ export function App() {
   const [termMounted, setTermMounted] = useState(false); // 一度開いたら、閉じてもつないだままにする
   const [unsaved, setUnsaved] = useState(drafts.all().length);
   /** タスクノートの「新しい作業」から：作業名と関連を入れて新しい作業の画面を開く */
-  const [newFrom, setNewFrom] = useState<{ title: string; related: string; at: number } | null>(null);
   const aiItems = useAi();
   const aiOf = (session: string): AiState | null => {
     const xs = aiItems.filter((i) => i.session === session).map((i) => i.state);
@@ -162,8 +160,8 @@ export function App() {
     };
   }, [refreshMirror]);
 
-  // --- 画面（Wiki か、新しい作業） ---
-  const cur = layout.current === NEW ? NEW : WIKI;
+  // --- 画面 ---
+  const cur = WIKI;
   const view: View = layout.views[cur] ?? emptyView(cur);
   curRef.current = cur;
   const isWiki = cur === WIKI;
@@ -173,13 +171,11 @@ export function App() {
   const setCurrentView = (fn: (v: View) => View) => updateView(cur, fn);
 
   /** 画面を切り替える */
-  const switchTo = (id: string) => {
-    if (id === NEW) setNewFrom(null);
-    setLayout((l) => ({ ...l, current: id }));
-  };
-  const newWork = (title: string, related: string) => {
-    setLayout((l) => ({ ...l, current: NEW }));
-    setNewFrom({ title, related, at: Date.now() });
+  const switchTo = (id: string) => setLayout((l) => ({ ...l, current: id }));
+  /** タスク・案件のノートの「作業を始める」：そのノートの名前で今日の Daily に記録を始める */
+  const newWork = async (title: string, related: string) => {
+    const ok = await startWork(title, related).catch(() => false);
+    if (!ok) setNotice({ text: "作業記録を始められませんでした", warn: true });
   };
 
   /** Wiki のノートを開く（新しい作業の画面から開いたときは Wiki に切り替える） */
@@ -209,12 +205,12 @@ export function App() {
     });
   };
 
-  const split = cur !== NEW && groups.isSplit(view);
+  const split = groups.isSplit(view);
   const focus: Group = groups.focusOf(view);
   const shown = groups.focusedActive(view);
-  const activeSpec = cur === NEW ? null : parseDiffTab(shown);
+  const activeSpec = parseDiffTab(shown);
   const activeFile = !isWiki || shown === HOME || shown === BROWSER_PANE ? null : activeSpec ? activeSpec.path : shown;
-  const left = cur === NEW ? "files" : (view.left ?? "files");
+  const left = (view.left ?? "files");
   const setLeft = (v: "files" | "git" | "search") => updateView(WIKI, (x) => ({ ...x, left: v }));
   const setGitView = (v: GitView) => updateView(WIKI, (x) => ({ ...x, gitView: v }));
   /** ホームの「AI の確認待ち」：変更と履歴の「変更」を開き、1件目の比較を出す */
@@ -241,7 +237,7 @@ export function App() {
   const sessionKey = "wiki";
   // 最近開いたノート（ファイル名で開くの空のときに出す）
   useEffect(() => {
-    if (cur !== NEW && shown && shown !== HOME && shown !== BROWSER_PANE && !parseDiffTab(shown)) recent.add(sessionKey, shown);
+    if (shown && shown !== HOME && shown !== BROWSER_PANE && !parseDiffTab(shown)) recent.add(sessionKey, shown);
   }, [sessionKey, shown]);
   /** キー操作から今の画面を見る */
   const keyState = useRef({ view, focus, cur });
@@ -272,7 +268,6 @@ export function App() {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       if ((e.target as Element | null)?.closest?.(".term-panel, .xterm")) return;
       const id = curRef.current;
-      if (id === NEW) return;
       const key = e.key.toLowerCase();
       // 検索：Ctrl/⌘+Shift+F で全文検索、Ctrl/⌘+P でファイル名で開く、Ctrl/⌘+F・H でファイル内の検索（ノートを開いているときだけ）
       if (e.shiftKey && key === "f") {
@@ -378,9 +373,6 @@ export function App() {
             <AiDot state={aiOf("wiki")} />
             Wiki
           </button>
-          <button class={`sess-tab add${cur === NEW ? " on" : ""}`} onClick={() => switchTo(NEW)} title="新しい作業（作業記録を始める）">
-            ＋ 新しい作業
-          </button>
         </nav>
         <span class="fill" />
         <button class={`toggle${layout.term ? " on" : ""}`} onClick={toggleTerm} title="Ctrl+`">
@@ -395,7 +387,7 @@ export function App() {
           <button class={`act-btn${left === "files" ? " on" : ""}`} title="エクスプローラー" onClick={() => setLeft("files")}>
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2h8.4A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" fill="none" stroke="currentColor" stroke-width="1.8" /></svg>
           </button>
-          {cur !== NEW && (
+          {(
             <button class={`act-btn${left === "search" ? " on" : ""}`} title="検索（Ctrl/⌘+Shift+F）" onClick={() => (setLeft("search"), setSearchStamp(Date.now()))}>
               <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M15 15l5.5 5.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
             </button>
@@ -411,7 +403,7 @@ export function App() {
             </button>
           )}
         </nav>
-        {cur !== NEW && left === "search" ? (
+        {left === "search" ? (
           <SearchPanel key={sessionKey} session={sessionKey} stamp={searchStamp} onOpen={openFile} />
         ) : left === "files" || !isWiki ? (
           <Explorer activePath={activeFile} activeTab={view.active} onOpen={openFile} onDiff={openDiff} />
@@ -419,7 +411,7 @@ export function App() {
           <GitPanel activePath={activeFile} onDiff={openDiff} view={gitView(view.gitView)} onView={setGitView} />
         )}
         <div class="center">
-          {quick && cur !== NEW && <QuickOpen key={sessionKey} session={sessionKey} onOpen={openFile} onClose={() => setQuick(false)} />}
+          {quick && <QuickOpen key={sessionKey} session={sessionKey} onOpen={openFile} onClose={() => setQuick(false)} />}
           {notice && (
             <div class={`app-notice${notice.warn ? " warn" : ""}`}>
               <span class="fill">{notice.text}</span>
@@ -428,14 +420,8 @@ export function App() {
               </button>
             </div>
           )}
-          {cur === NEW ? (
-            <main class="main">
-              <NewWork key={newFrom?.at ?? 0} onRecorded={() => switchTo(WIKI)} title={newFrom?.title} related={newFrom?.related} />
-            </main>
-          ) : (
-            <EditorSplit left={editorGroup(0)} right={split ? editorGroup(1) : undefined} ratio={view.splitRatio ?? 50}
-              onRatio={(splitRatio) => setCurrentView((v) => ({ ...v, splitRatio }))} />
-          )}
+          <EditorSplit left={editorGroup(0)} right={split ? editorGroup(1) : undefined} ratio={view.splitRatio ?? 50}
+            onRatio={(splitRatio) => setCurrentView((v) => ({ ...v, splitRatio }))} />
           {(layout.term || termMounted) && (
             <TerminalPanel
               open={!!layout.term}
@@ -448,7 +434,7 @@ export function App() {
               side={
                 layout.ai && (
                   <SidePane width={layout.aiW ?? 300} onWidth={(w) => setLayout((l) => ({ ...l, aiW: w }))}>
-                    <AiPanel current={cur === NEW ? "" : "wiki"} onClose={toggleAi} onOpen={openAiSession} onOpenFile={openFile} />
+                    <AiPanel current={"wiki"} onClose={toggleAi} onOpen={openAiSession} onOpenFile={openFile} />
                   </SidePane>
                 )
               }

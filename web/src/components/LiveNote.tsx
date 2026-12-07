@@ -217,7 +217,7 @@ export function LiveNote({ path, onOpen, onNewWork }: Props) {
 
   return (
     <div class="note">
-      {onNewWork && <button class="btn small pri note-work" onClick={onNewWork}>新しい作業</button>}
+      {onNewWork && <button class="btn small pri note-work" onClick={onNewWork}>作業を始める</button>}
       {message && <div class="note-error" role="status">{message}</div>}
       {latest && (
         <div class="conflict">
