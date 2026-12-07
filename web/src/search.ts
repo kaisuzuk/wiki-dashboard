@@ -126,13 +126,20 @@ export const recent = {
 
 // --- 検索結果の行へ移る ---
 
-export type Reveal = { path: string; line: number; text: string; at: number };
+/** line は 1 始まり。heading があれば、その見出しの行へ移る（開いた側が本文から探す） */
+export type Reveal = { path: string; line: number; text: string; at: number; heading?: string };
 let pending: Reveal | null = null;
 const revealers = new Set<() => void>();
 
 /** そのファイルを開いたら、その行へスクロールして一時的に色を付ける（開いているなら今すぐ） */
 export function reveal(path: string, line: number, text: string) {
   pending = { path, line, text, at: Date.now() };
+  revealers.forEach((l) => l());
+}
+
+/** そのノートを開いたら、リンクの `#…` に当たる見出しへ移る */
+export function revealHeading(path: string, heading: string) {
+  pending = { path, line: 0, text: "", at: Date.now(), heading };
   revealers.forEach((l) => l());
 }
 

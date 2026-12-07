@@ -127,3 +127,15 @@ def test_file_history_merges_with_counts(client, wiki):
     assert [e["type"] for e in h["entries"]] == ["save", "commit"]
     assert (h["entries"][0]["added"], h["entries"][0]["removed"]) == (2, 0)
     assert h["head"] == {"added": 2, "removed": 0}
+
+
+def test_auto_files_are_hidden_and_committed_together(client, wiki):
+    """自動で作り直すファイル（_index.md）は変更の一覧に出さず、ほかのファイルのコミットに一緒に入れる"""
+    init(client)
+    (wiki / "5_notes/_index.md").write_text("# 手で作った一覧\n", encoding="utf-8")
+    assert "5_notes/_index.md" not in {c["path"] for c in client.get("/api/git").json()["changes"]}
+    r = client.post("/api/git/commit", json={"paths": ["3_tasks/性能測定.md"], "message": "x"}, headers=W)
+    assert "5_notes/_index.md" in r.json()["files"]
+    from wikidash.review import is_auto, needs_review
+    assert is_auto("3_tasks/_index.md") and not is_auto("3_tasks/性能測定.md")
+    assert not needs_review("2_projects/_index.md") and is_auto("ダッシュボード.md", ("ダッシュボード.md",))

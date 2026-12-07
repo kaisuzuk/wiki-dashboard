@@ -67,7 +67,7 @@ export const RULES: Record<SectionKey, { label: string; rule: string }> = {
 export const ORDER: SectionKey[] = ["now", "due", "waiting", "stalled", "projects", "check"];
 
 const FIELD = /^[-*]\s+([^:：\s][^:：]*?)\s*[:：]\s*(.*)$/;
-const ALIAS: Record<string, string> = {
+export const ALIAS: Record<string, string> = {
   ステータス: "状態",
   期日: "期限",
   締切: "期限",

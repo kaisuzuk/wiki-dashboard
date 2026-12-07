@@ -4,6 +4,7 @@ import { api } from "../api";
 import { events } from "../events";
 import { label } from "./RightSidebar";
 import { LiveNote } from "./LiveNote";
+import { highlightLines, type Tok } from "../highlight";
 
 /** タスクと案件のノートから新しい作業を始められる */
 const workable = (p: string) => /\.md$/i.test(p) && (p.startsWith("3_tasks/") || /^2_projects\/[^/]+\/README\.md$/i.test(p)) && !/\/_[^/]*$/.test(p);
@@ -45,12 +46,30 @@ function RawFile({ path }: { path: string }) {
       else void load();
     });
   }, [path]);
+  const [lines, setLines] = useState<Tok[][] | null>(null);
+  useEffect(() => {
+    setLines(null);
+    if (text === null) return;
+    let alive = true;
+    highlightLines(path, text).then((l) => alive && setLines(l), () => undefined);
+    return () => void (alive = false);
+  }, [path, text]);
   const root = useRef<HTMLDivElement>(null);
   useReveal(path, root, text !== null);
   return (
     <div class="note" ref={root}>
       {error && <div class="note-error">{error}</div>}
-      {text !== null && <pre class="note-raw">{text}</pre>}
+      {text !== null && !lines && <pre class="note-raw">{text}</pre>}
+      {lines && (
+        <pre class="note-raw">
+          {lines.map((l, i) => (
+            <span class="ln" key={i}>
+              {l.map((t, j) => (t.cls ? <span key={j} class={t.cls}>{t.text}</span> : t.text))}
+              {i < lines.length - 1 ? "\n" : ""}
+            </span>
+          ))}
+        </pre>
+      )}
     </div>
   );
 }

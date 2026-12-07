@@ -46,6 +46,52 @@ export function rebaseBlock(latest: string, original: string, newSource: string)
 }
 
 /** ノートのフォルダーを基準に、相対リンクを Wiki 内のパスにする。Wiki の外なら null。 */
+/** 見出しの名前（リンクの `#…` で使う）。GitHub と同じく、小文字にして記号を除き、空白を - にする。日本語はそのまま */
+export function headingSlug(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s_-]/gu, "")
+    .replace(/\s/g, "-");
+}
+
+/**
+ * `#…` に当たる見出しの行（1 始まり）。見出しの名前（headingSlug）か見出しの文字そのものと比べる。
+ * 同じ名前の見出しが複数あれば、2つ目から `-1`・`-2` を付けた名前になる。コードブロックの中は見ない。
+ */
+export function headingLine(text: string, fragment: string): { line: number; text: string } | null {
+  let want: string;
+  try {
+    want = decodeURIComponent(fragment.replace(/^#/, ""));
+  } catch {
+    want = fragment.replace(/^#/, "");
+  }
+  want = want.trim().normalize("NFC");
+  if (!want) return null;
+  const seen = new Map<string, number>();
+  let fence = false;
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*(```|~~~)/.test(lines[i])) fence = !fence;
+    if (fence) continue;
+    const m = /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(lines[i]);
+    if (!m) continue;
+    const title = m[1].replace(/[*_`]/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").normalize("NFC");
+    const base = headingSlug(title);
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    const slug = n ? `${base}-${n}` : base;
+    if (slug === want.toLowerCase() || title.trim() === want || base === headingSlug(want)) return { line: i + 1, text: lines[i] };
+  }
+  return null;
+}
+
+/** リンクの `#` 以降（なければ null） */
+export function linkFragment(href: string): string | null {
+  const i = href.indexOf("#");
+  return i < 0 || i === href.length - 1 ? null : href.slice(i + 1);
+}
+
 export function resolveLink(fromPath: string, href: string): string | null {
   if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith("//") || href.startsWith("#")) return null;
   let clean: string;

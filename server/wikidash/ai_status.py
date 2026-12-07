@@ -85,6 +85,17 @@ class AiStatus:
                         it["todos"] = [x for x in it["todos"] if x["id"] != tid]
                     break
 
+    def interrupted(self, term: str) -> dict | None:
+        """ターミナルで Ctrl+C か Esc が押されたとき。応答中・許可待ちなら入力待ちに戻す（中断では Stop のフックが来ない）。
+
+        中断でなかったら、次のフック（PreToolUse など）でまた応答中になる。
+        """
+        it = self.items.get(term)
+        if it is None or it["state"] not in ("running", "waiting"):
+            return None
+        it.update(state="idle", tool="", notice="")
+        return dict(it)
+
     def stopped(self, term: str) -> None:
         """AI のプロセスが終わった・消えたとき"""
         self.items.pop(term, None)

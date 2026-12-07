@@ -35,12 +35,10 @@ export function NowCard({ text, now }: Props) {
   const inInterrupt = !!block && isInterrupt(block.title);
   const nowMin = now.getHours() * 60 + now.getMinutes();
   const elapsed = block ? Math.max(0, nowMin - toMin(block.start)) : 0;
-  // 戻る先の「離れる直前にやっていたこと」：どこまでかのメモと、AI の作業なら AI の今の ToDo か最後の指示
-  const child = main ? ai.find((x) => x.title === main.title && x.session !== "wiki") : undefined;
-  const aiLine = child ? (child.todos.find((x) => x.status === "in_progress")?.content ?? child.prompt) : "";
-  const backLine = [main?.note, aiLine && `AI：${aiLine}`].filter(Boolean).join("　");
+  // 戻る先の「離れる直前にやっていたこと」：どこまでかのメモ
+  const backLine = main?.note ?? "";
 
-  /** 親の Claude に伝える（動いていなければ伝えない。子の AI には送らない） */
+  /** 親の Claude に伝える（動いていなければ伝えない） */
   const tellParent = (text: string) => {
     const parent = ai.find((x) => x.session === "wiki" && x.agent === "claude" && x.state !== "stopped");
     if (parent) aiApi.ask(parent.term, text).catch(() => undefined);

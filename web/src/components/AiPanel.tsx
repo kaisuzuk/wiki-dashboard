@@ -7,7 +7,7 @@ import { dailyPath, parseLog, unfilled } from "../worklog";
 type Props = {
   current: string; // 今のセッション（wiki か子の id）
   onClose: () => void;
-  onOpen: (session: string, term: string) => void; // そのセッションに切り替えて、その AI のターミナルを開く
+  onOpen: (term: string) => void; // Wiki に切り替えて、その AI のターミナルを開く
   onOpenFile: (path: string) => void;
 };
 
@@ -177,7 +177,7 @@ export function AiPanel({ current, onClose, onOpen, onOpenFile }: Props) {
                   <Todos item={it} />
                   <Ask item={it} />
                   {(it.session !== current || it.session === "wiki") && (
-                    <button class="link ai-open" onClick={() => onOpen(it.session, it.term)}>
+                    <button class="link ai-open" onClick={() => onOpen(it.term)}>
                       このターミナルを開く
                     </button>
                   )}

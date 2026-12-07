@@ -1,4 +1,3 @@
-import subprocess
 import unicodedata
 
 import pytest
@@ -6,30 +5,17 @@ from starlette.testclient import TestClient
 
 from wikidash import search as searching
 from wikidash.app import create_app
-from wikidash.config import Config, Repo
+from wikidash.config import Config
 
 W = {"x-wikidash": "1"}
 
 
-@pytest.fixture
-def repo(tmp_path):
-    r = tmp_path / "sample-repo"
-    (r / "src").mkdir(parents=True)
-    (r / "README.md").write_text("# サンプル\nログイン画面の説明\n", encoding="utf-8")
-    (r / "src" / "login.py").write_text("def login():\n    return 'ログイン'\n", encoding="utf-8")
-    (r / "build").mkdir()
-    (r / "build" / "out.js").write_text("ログイン\n", encoding="utf-8")
-    (r / ".env").write_text("ログイン=secret\n", encoding="utf-8")
-    (r / "ignored.log").write_text("ログイン\n", encoding="utf-8")
-    (r / ".gitignore").write_text("*.log\n", encoding="utf-8")
-    return r
-
 
 @pytest.fixture
-def client(wiki, repo, tmp_path, monkeypatch):
+def client(wiki, tmp_path, monkeypatch):
     from wikidash.term.session import Session
     monkeypatch.setattr(Session, "available", lambda self: False)
-    cfg = Config(wiki_root=wiki, port=8765, repos=(Repo("sample", "サンプル", repo),))
+    cfg = Config(wiki_root=wiki, port=8765)
     with TestClient(create_app(cfg, state_dir=tmp_path / "state"), base_url="http://localhost:8765") as c:
         yield c
 
@@ -88,16 +74,3 @@ def test_runaway_regex_is_stopped(client, wiki, monkeypatch):
     r = client.get("/api/search", params={"q": "(a+)+$", "regex": "1", "dir": "5_notes"})
     assert r.status_code == 400 and r.json()["error"] == "timeout"
 
-
-def test_child_session_searches_its_repo(client, repo):
-    run = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
-    run("init", "-q")
-    cid = client.post("/api/sessions", json={"repo": "sample", "agent": "claude", "title": "x"}, headers=W).json()["created"]
-    files = client.get("/api/files", params={"session": cid}).json()["files"]
-    # 未追跡も含み、.gitignore・隠しファイル・build は出さない
-    assert set(files) == {"README.md", "src/login.py"}
-    r = client.get("/api/search", params={"q": "ログイン", "session": cid}).json()
-    assert {x["path"] for x in r["results"]} == {"README.md", "src/login.py"}
-    # Wiki とは別
-    assert not any(x["path"] == "README.md" for x in client.get("/api/search", params={"q": "ログイン"}).json()["results"])
-    assert client.get("/api/files", params={"session": "nope"}).status_code == 404

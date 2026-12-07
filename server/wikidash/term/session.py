@@ -50,6 +50,7 @@ class Session:
             "id": self.profile.id,
             "name": self.profile.name,
             "command": self.profile.command[0],
+            "cwd": str(self.profile.cwd or ""),
             "available": self.available(),
             "running": self.running,
             "started": self.started,

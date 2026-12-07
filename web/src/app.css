@@ -90,6 +90,22 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .meter-n { font-size: 12px; color: var(--sub); width: 30px; text-align: right; font-variant-numeric: tabular-nums; flex: none; }
 
 .empty { color: var(--sub); font-size: 13px; margin: 4px 0; }
+.g-lint { flex: none; font-size: 11px; font-weight: 700; color: var(--warn); padding: 0 4px; border-radius: 3px; cursor: help; }
+.g-lint.error { background: var(--warn-soft); }
+.inventory { flex: 1; min-height: 0; }
+.inv-body { flex: 1; min-height: 0; overflow: auto; }
+.inv-group + .inv-group { margin-top: 12px; }
+.inv-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; font-weight: 700; color: var(--attn); padding: 4px 0; }
+.inv-head label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.inv-head .n { font-weight: 500; color: var(--sub); }
+.inv-sel { font-weight: 400; color: var(--ink); }
+.inventory ul { list-style: none; margin: 0; padding: 0; }
+.inv-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 0; border-top: 1px solid var(--attn-line); }
+.inv-row > .inv-actions { flex-basis: 100%; padding-left: 22px; }
+.inv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-weight: 400; }
+.inv-actions button { font-size: 12px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 4px; background: #fff; color: var(--accent); }
+.inv-actions button:hover:not(:disabled) { border-color: var(--accent); }
+.inv-actions input[type="date"] { font-size: 12px; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; }
 .block .empty { height: 26px; margin: 0; display: flex; align-items: center; }
 .warn { color: var(--warn); }
 .ok { color: var(--ok); }
@@ -227,6 +243,9 @@ body.resizing-x iframe, body.resizing-x .xterm { pointer-events: none; }
 .sched-teams { position: absolute; top: 3px; right: 3px; width: 16px; height: 16px; border-radius: 4px; background: var(--accent); color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; text-decoration: none; cursor: pointer; }
 .sched-teams:hover { filter: brightness(1.15); }
 .sched-item.plan:has(.sched-teams) .sched-title { padding-right: 16px; }
+.sched-open { display: none; border: 0; padding: 0; font-family: inherit; }
+.sched-item.actual:hover .sched-open { display: block; }
+.sched-item.actual:hover .sched-title { padding-right: 16px; }
 .sched-item.plan::before { background: #9aa5b8; }
 .sched-item.plan:hover { box-shadow: inset 0 0 0 1px var(--accent); background: #f5f8ff; }
 .sched-item.plan.past { opacity: 0.55; }
@@ -316,7 +335,6 @@ body.resizing-x iframe, body.resizing-x .xterm { pointer-events: none; }
 .credit-na { color: var(--sub); }
 
 /* ノートの整形表示（M1） */
-.note { max-width: 980px; }
 .md { line-height: 1.75; font-size: 15px; }
 .md h1 { font-size: 24px; margin: 8px 0; }
 .md h2 { font-size: 19px; margin: 18px 0 6px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
@@ -419,7 +437,10 @@ body.resizing-x iframe, body.resizing-x .xterm { pointer-events: none; }
 .g-empty p { margin: 0; line-height: 1.6; }
 .g-code { font-size: 11px; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; overflow-wrap: anywhere; }
 .g-turn { border-bottom: 1px solid var(--line); padding: 6px 0 4px; }
-.g-turn-head { display: flex; gap: 8px; align-items: baseline; padding: 0 10px 2px; font-size: 12px; }
+.g-turn-head { display: flex; gap: 8px; align-items: baseline; width: 100%; padding: 0 10px 2px; font-size: 12px; text-align: left; }
+.g-turn-head:hover { background: var(--hover, #f2f5fa); }
+.g-caret { width: 10px; flex: none; color: var(--sub); }
+.g-count { margin-left: auto; flex: none; color: var(--sub); }
 .g-prompt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
 .g-turn .g-row { padding-left: 18px; }
 .g-live { margin: 6px 10px; font-size: 12px; color: var(--accent); background: #eef3ff; border-radius: 6px; padding: 4px 8px; }
@@ -428,7 +449,7 @@ body.resizing-x iframe, body.resizing-x .xterm { pointer-events: none; }
 
 /* 比較タブ：整形表示のままの差分。追加は＋の青、削除は−のオレンジ */
 .tab-diff { font-style: italic; }
-.diff { --add: #2f5bd3; --add-bg: #eaf0ff; --add-mark: #c9d8ff; --del: #c2550a; --del-bg: #fdf1e7; --del-mark: #f6d3b6; max-width: 980px; margin: 0 auto; padding: 0 28px 40px; }
+.diff { --add: #2f5bd3; --add-bg: #eaf0ff; --add-mark: #c9d8ff; --del: #c2550a; --del-bg: #fdf1e7; --del-mark: #f6d3b6; margin: 0; padding: 0 28px 40px; }
 .diff-head { position: sticky; top: 0; z-index: 1; background: var(--bg); padding: 16px 0 10px; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
 .diff-title { display: flex; align-items: baseline; gap: 12px; }
 .diff-kind { font-size: 18px; font-weight: 700; }
@@ -487,7 +508,6 @@ body.resizing-x iframe, body.resizing-x .xterm { pointer-events: none; }
 .fh-stat .del { color: var(--warn); }
 
 /* 比較：左右に並べる */
-.diff.split { max-width: none; }
 .diff-seg { flex: none; }
 .diff-seg .seg-btn { padding: 3px 10px; font-size: 12px; white-space: nowrap; }
 .diff-title { flex-wrap: nowrap; align-items: center; }
@@ -526,49 +546,25 @@ body.resizing-x iframe, body.resizing-x .xterm { pointer-events: none; }
 .home-ai.has { border-color: var(--warn); color: var(--warn); font-weight: 700; }
 .home-ai:hover { background: var(--warn-soft); }
 
-/* セッションのタブ（S1-2） */
+/* 上部のタブ（Wiki・新しい作業） */
 .sess-tabs { display: flex; gap: 4px; overflow-x: auto; min-width: 0; }
 .sess-tab { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 6px; color: #b8c4d9; white-space: nowrap; max-width: 260px; }
 .sess-tab:hover { background: #22304f; }
 .sess-tab.on { background: var(--accent); color: #fff; font-weight: 700; }
 .sess-tab.add { color: #8fa3c7; border: 1px dashed #4a5a7a; }
 .sess-tab.add.on { border-style: solid; }
-.sess-tab-title { overflow: hidden; text-overflow: ellipsis; }
 .sess-agent { font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 4px; border: 1px solid currentColor; opacity: 0.85; }
 .editor-tabs { flex: none; padding: 4px 8px 0; border-bottom: 1px solid var(--line); background: var(--pane); gap: 2px; }
 .editor-tabs .tab { color: var(--sub); border-radius: 6px 6px 0 0; padding: 4px 10px; }
 .editor-tabs .tab.on { background: var(--bg); color: var(--ink); font-weight: 700; box-shadow: inset 0 2px 0 var(--accent); }
 .sess-page { padding: 24px 32px; max-width: 760px; }
 .sess-h { font-size: 22px; margin: 0 0 8px; }
-.sess-lead { color: var(--sub); margin: 0 0 18px; font-size: 14px; }
 .sess-form { display: flex; flex-direction: column; gap: 12px; }
 .sess-field { display: grid; grid-template-columns: 90px 1fr; align-items: center; gap: 10px; font-size: 14px; }
 .sess-field > span { color: var(--sub); font-weight: 700; }
 .sess-field input, .sess-field select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: #fff; }
-.sess-field .seg { max-width: 320px; }
 .sess-actions { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
-.sess-info { display: grid; grid-template-columns: 90px 1fr; gap: 6px 10px; margin: 8px 0 4px; font-size: 14px; }
-.sess-info dt { color: var(--sub); font-weight: 700; }
-.sess-info dd { margin: 0; }
-.sess-info code { font-size: 12px; color: var(--sub); margin-left: 6px; }
-.sess-note { color: var(--sub); font-size: 13px; margin-top: 18px; }
-.sess-empty pre, .sess-code { background: #1b2333; color: #d6deeb; padding: 10px 12px; border-radius: 6px; font-size: 13px; }
-.repo-view { padding: 0 0 24px; }
-.repo-head { position: sticky; top: 0; display: flex; align-items: baseline; gap: 8px; padding: 10px 24px; background: var(--bg); border-bottom: 1px solid var(--line); }
-.repo-name { font-weight: 700; }
-.repo-dir { font-size: 12px; color: var(--sub); }
-.repo-ro { font-size: 11px; color: var(--sub); border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; }
-.repo-md { padding: 12px 32px; max-width: 900px; }
 .repo-code { margin: 0; padding: 12px 24px; font-family: "Cascadia Mono", Consolas, monospace; font-size: 13px; line-height: 1.55; white-space: pre; overflow-x: auto; }
-.g-agent { color: var(--sub); flex: none; }
-.sess-msg { margin: 10px 0 0; font-size: 13px; color: var(--accent); }
-.sess-msg.warn { color: var(--warn); }
-.sess-field.top { align-items: start; }
-.sess-field textarea { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: #fff; resize: vertical; }
-.sess-prompt { white-space: pre-wrap; color: var(--sub); }
-.sess-choose { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--sub); }
-.sess-reporting { display: flex; flex-direction: column; gap: 4px; margin-top: 14px; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 8px; background: #f3f6ff; font-size: 13px; }
-.sess-reporting b { color: var(--accent); }
 .app-notice { display: flex; align-items: center; gap: 10px; padding: 6px 14px; background: #f3f6ff; border-bottom: 1px solid var(--accent-soft); font-size: 13px; color: var(--ink); flex: none; }
 .app-notice.warn { background: #fff7f0; border-color: var(--warn-soft); }
 
@@ -723,3 +719,14 @@ body.resizing-x iframe, body.resizing-x .xterm { pointer-events: none; }
 .sr-line { display: block; width: 100%; text-align: left; padding: 2px 10px 2px 30px; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
 .sr-line:hover { background: #e9edf3; }
 .sr-line mark { background: #fde68a; color: inherit; border-radius: 2px; }
+
+/* シンタックスハイライト（highlight.ts・ライブ編集のコードブロック） */
+:is(.note-raw, .cm-live-codeblock) .tok-keyword { color: #7c3aed; }
+:is(.note-raw, .cm-live-codeblock) :is(.tok-string, .tok-string2) { color: #0f7b3e; }
+:is(.note-raw, .cm-live-codeblock) .tok-comment { color: #8a94a6; font-style: italic; }
+:is(.note-raw, .cm-live-codeblock) :is(.tok-number, .tok-bool, .tok-atom) { color: #b45309; }
+:is(.note-raw, .cm-live-codeblock) :is(.tok-typeName, .tok-className, .tok-namespace) { color: #0e7490; }
+:is(.note-raw, .cm-live-codeblock) :is(.tok-variableName.tok-definition, .tok-propertyName.tok-definition) { color: #1d4ed8; }
+:is(.note-raw, .cm-live-codeblock) :is(.tok-propertyName, .tok-attributeName) { color: #1e40af; }
+:is(.note-raw, .cm-live-codeblock) :is(.tok-meta, .tok-labelName) { color: #6b7280; }
+:is(.note-raw, .cm-live-codeblock) .tok-invalid { color: #b42318; }

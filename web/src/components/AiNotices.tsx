@@ -17,7 +17,7 @@ const load = (): Record<string, number> => {
 const name = (it: AiItem) => (it.session === "wiki" ? "Wiki" : it.title);
 
 /** AI の知らせ：許可待ちと、応答が終わったもの（行を押すとその AI のターミナルを開く。応答の終わりは開くまで、1時間まで） */
-export function AiNotices({ now, onOpen }: { now: Date; onOpen: (session: string, term: string) => void }) {
+export function AiNotices({ now, onOpen }: { now: Date; onOpen: (term: string) => void }) {
   const items = useAi();
   const [seen, setSeen] = useState(load);
   const open = (it: AiItem) => {
@@ -26,7 +26,7 @@ export function AiNotices({ now, onOpen }: { now: Date; onOpen: (session: string
       localStorage.setItem(SEEN, JSON.stringify(next));
       setSeen(next);
     }
-    onOpen(it.session, it.term);
+    onOpen(it.term);
   };
   const waiting = items.filter((i) => i.state === "waiting");
   const done = items.filter((i) => i.state === "idle" && i.finished && seen[i.term] !== i.finished && now.getTime() - i.finished * 1000 < RECENT * 60_000);

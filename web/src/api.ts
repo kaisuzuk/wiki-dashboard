@@ -9,11 +9,8 @@ export type ServerEvent =
   | MirrorEvent
   | ({ type: "outlook" } & OutlookStatus)
   | { type: "git"; what: string }
-  | { type: "sessions"; created?: string }
-  | { type: "repo"; session: string }
   | { type: "ai"; term: string; state: AiState; prev: AiState | null; notice: string }
-  | { type: "child-finish"; id: string; title: string; outcome: "done" | "paused" }
-  | { type: "child-done"; id: string; title: string; outcome: "done" | "paused"; report: boolean; delivered: boolean }
+  | { type: "work-done"; title: string; outcome: "done" | "paused"; report: boolean; delivered: boolean }
   | ({ type: "credits" } & CreditsStatus);
 export type CreditUsage = { percent: number | null; used: number | null; limit: number | null; unit: string | null; resets: string | null };
 export type CreditItem = { id: string; name: string; ok: boolean; usage: CreditUsage | null; at: number | null; reason: string | null; configured: boolean };
@@ -84,6 +81,8 @@ export type TermState = {
   id: string;
   name: string;
   command: string;
+  /** 作業フォルダー（絶対パス） */
+  cwd: string;
   available: boolean;
   running: boolean;
   started: boolean;
@@ -92,7 +91,7 @@ export type TermState = {
 };
 
 export const termApi = {
-  list: () => fetch("/api/terminals").then(json<{ terminals: TermState[] }>).then((r) => r.terminals),
+  list: () => fetch("/api/terminals").then(json<{ terminals: TermState[]; wiki: string }>),
   url: (id: string, cols: number, rows: number) =>
     `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/terminals/${encodeURIComponent(id)}?cols=${cols}&rows=${rows}`,
 };
@@ -100,7 +99,12 @@ export const termApi = {
 export type ChangeKind = "added" | "modified" | "deleted";
 export type GitChange = { path: string; kind: ChangeKind };
 export type Commit = { sha: string; at: number; message: string; files: GitChange[] };
-export type GitStatus = { enabled: boolean; dir: string; hooks: boolean; changes: GitChange[]; last: Commit | null; review?: ReviewItem[] };
+/** Wiki の形式の検査の結果（error はダッシュボードが読めない、warn は目安から外れる） */
+export type LintIssue = { path: string; line: number; rule: string; level: "error" | "warn"; message: string };
+export const lintApi = {
+  all: () => fetch("/api/lint").then(json<{ issues: LintIssue[] }>).then((r) => r.issues),
+};
+export type GitStatus = { enabled: boolean; dir: string; hooks: boolean; changes: GitChange[]; last: Commit | null; review?: ReviewItem[]; lint?: Record<string, LintIssue[]> };
 /** AI が変えて、まだ確認していないファイル */
 export type ReviewItem = { path: string; kind: ChangeKind; at: number; updated: number; prompts: string[]; added: number; removed: number };
 export type SaveRecord = { id: string; at: number; path: string; before: string | null; after: string };
@@ -117,8 +121,7 @@ export type DiffSpec =
   | { kind: "save"; path: string; id: string; at?: number }
   | { kind: "claude"; path: string; id: string; prompt?: string; at?: number }
   | { kind: "draft"; path: string }
-  | { kind: "review"; path: string }
-  | { kind: "repo"; path: string; session: string; from?: "turn" | "commit"; id?: string; at?: number; prompt?: string; message?: string };
+  | { kind: "review"; path: string };
 export type DiffSource = { path: string; before: string | null; after: string | null };
 
 export const gitApi = {
@@ -135,7 +138,6 @@ export const gitApi = {
   saves: () => fetch("/api/git/saves").then(json<{ saves: SaveRecord[] }>).then((r) => r.saves),
   claude: () => fetch("/api/git/claude").then(json<{ turns: ClaudeTurn[]; active: number }>),
   source: (spec: Exclude<DiffSpec, { kind: "draft" }>) => {
-    if (spec.kind === "repo") return sessionApi.diff(spec);
     const q = new URLSearchParams({ kind: spec.kind, path: spec.path });
     if (spec.kind === "commit") q.set("sha", spec.sha);
     if (spec.kind === "save" || spec.kind === "claude") q.set("id", spec.id);
@@ -148,55 +150,6 @@ export const gitApi = {
     fetch("/api/review/revert", { method: "POST", headers: WRITE_HEADERS, body: JSON.stringify({ path, source, id }) }).then(
       json<{ path: string; deleted: boolean }>,
     ),
-};
-
-/** 子セッション：リポジトリで AI と1つの作業をする場所 */
-export type Child = {
-  id: string; repo: string; agent: string; title: string; related: string | null; created: number; term: string;
-  prompt: string; state: "active" | "reporting"; outcome: "done" | "paused" | null;
-};
-export type RepoInfo = { id: string; name: string; path: string; exists: boolean };
-export type SessionsInfo = { repos: RepoInfo[]; agents: { id: string; name: string }[]; children: Child[] };
-export type RepoChange = { path: string; kind: ChangeKind; added: number; removed: number };
-export type RepoTurn = { id: string; at: number; end: number; agent: "claude" | "copilot"; prompt: string; files: RepoChange[] };
-export type RepoCommit = { sha: string; at: number; message: string; files: RepoChange[] };
-export type RepoHistory = {
-  start: { added: number; removed: number } | null;
-  since?: "start" | "head";
-  entries: (
-    | { type: "turn"; id: string; at: number; end?: number; prompt: string; agent: string; added: number; removed: number }
-    | { type: "commit"; sha: string; at: number; message: string; added: number; removed: number }
-  )[];
-};
-export type RepoChanges = { git: boolean; since: "start" | "head" | null; changes: RepoChange[] };
-export type RepoFile = { path: string; text: string; binary: boolean; size: number; truncated: boolean };
-
-export const sessionApi = {
-  list: () => fetch("/api/sessions").then(json<SessionsInfo>),
-  create: (body: { repo: string; agent: string; title: string; related: string | null; prompt: string }) =>
-    fetch("/api/sessions", { method: "POST", headers: WRITE_HEADERS, body: JSON.stringify(body) }).then(json<SessionsInfo & { created: string }>),
-  /** 作業を閉じる：AI に報告を書かせ、書けたら親（Wiki）の AI に渡す */
-  finish: (id: string, outcome: "done" | "paused") =>
-    fetch(`/api/sessions/${encodeURIComponent(id)}/finish`, { method: "POST", headers: WRITE_HEADERS, body: JSON.stringify({ outcome }), signal: AbortSignal.timeout(15000) }).then(
-      json<SessionsInfo>,
-    ),
-  remove: (id: string) =>
-    fetch(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE", headers: WRITE_HEADERS, signal: AbortSignal.timeout(15000) }).then(json<SessionsInfo>),
-  tree: (repo: string, dir = "") =>
-    fetch(`/api/repo/tree?repo=${encodeURIComponent(repo)}&dir=${encodeURIComponent(dir)}`).then(json<{ entries: Entry[] }>),
-  /** この作業で変わったファイル（作業を始めたときから今まで。since が head なら最後のコミットから） */
-  changes: (session: string) => fetch(`/api/repo/changes?session=${encodeURIComponent(session)}`).then(json<RepoChanges>),
-  diff: (spec: Extract<DiffSpec, { kind: "repo" }>) => {
-    const q = new URLSearchParams({ session: spec.session, path: spec.path, kind: spec.from ?? "start" });
-    if (spec.id) q.set("id", spec.id);
-    return fetch(`/api/repo/diff?${q}`).then(json<DiffSource>);
-  },
-  turns: (session: string) => fetch(`/api/repo/turns?session=${encodeURIComponent(session)}`).then(json<{ turns: RepoTurn[]; active: number }>),
-  log: (session: string, path?: string) =>
-    fetch(`/api/repo/log?session=${encodeURIComponent(session)}${path ? `&path=${encodeURIComponent(path)}` : ""}`).then(json<{ commits: RepoCommit[] }>).then((r) => r.commits),
-  history: (session: string, path: string) =>
-    fetch(`/api/repo/history?session=${encodeURIComponent(session)}&path=${encodeURIComponent(path)}`).then(json<RepoHistory>),
-  file: (repo: string, path: string) => fetch(`/api/repo/file?repo=${encodeURIComponent(repo)}&path=${encodeURIComponent(path)}`).then(json<RepoFile>),
 };
 
 export const DIFF_PREFIX = "diff:";

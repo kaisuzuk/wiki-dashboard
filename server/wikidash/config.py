@@ -35,14 +35,6 @@ class TermProfile:
     cwd: Path | None = None
 
 
-@dataclass(frozen=True)
-class Repo:
-    """子セッションで作業するリポジトリ。設定ファイルの [[repo]] で決める。"""
-
-    id: str
-    name: str
-    path: Path
-
 
 def default_terminals(wiki: Path) -> tuple[TermProfile, ...]:
     return (
@@ -64,8 +56,8 @@ class Config:
     terminals: tuple[TermProfile, ...] | None = None  # None のときは Claude Code と Copilot CLI
     git_dir: Path | None = None  # Wiki の Git 履歴の場所（Wiki の外）。None のときは自動で決める
     claude_hooks: bool = True  # ダッシュボードのターミナルの Claude Code に、応答ごとの編集記録のフックを付ける
+    auto_files: tuple[str, ...] = ("_index.md",)  # 自動で作り直すファイル（変更の一覧と確認待ちに出さず、コミットに一緒に入れる）
     credits: tuple[CreditSource, ...] = field(default_factory=default_sources)  # クレジット使用量の取り方
-    repos: tuple[Repo, ...] = ()  # 子セッションで作業するリポジトリ
     copilot_hooks: bool = False  # Copilot CLI のユーザー設定（~/.copilot/hooks）に、応答ごとの編集記録のフックを置く
 
     def term_profiles(self) -> tuple[TermProfile, ...]:
@@ -94,19 +86,6 @@ def _terminals(items: list, wiki: Path) -> tuple[TermProfile, ...] | None:
         out.append(TermProfile(tid, name, (exe, *cmd[1:]), _path(t.get("cwd")) or wiki))
     return tuple(out)
 
-
-def _repos(items: list) -> tuple[Repo, ...]:
-    out: list[Repo] = []
-    for i, r in enumerate(items):
-        path = _path(r.get("path"))
-        if path is None:
-            raise SystemExit(f"設定ファイルの [[repo]] {i + 1}番目に path がない")
-        name = str(r.get("name") or path.name)
-        rid = str(r.get("id") or re.sub(r"[^A-Za-z0-9_.-]+", "-", name).strip("-").lower() or f"r{i + 1}")
-        if any(x.id == rid for x in out):
-            rid = f"{rid}-{i + 1}"
-        out.append(Repo(rid, name, path))
-    return tuple(out)
 
 
 def _credits(items: list) -> tuple[CreditSource, ...]:
@@ -166,7 +145,7 @@ def load(argv: list[str] | None = None) -> Config:
         terminals=_terminals(data.get("terminal", []), wiki),
         git_dir=_path(data.get("git", {}).get("dir")),
         claude_hooks=bool(data.get("git", {}).get("claude_hooks", True)),
+        auto_files=tuple(str(x) for x in data.get("git", {}).get("auto_files", ["_index.md"])),
         credits=demo_sources() if args.credits_demo else _credits(data.get("credit", [])),
-        repos=_repos(data.get("repo", [])),
         copilot_hooks=bool(data.get("git", {}).get("copilot_hooks", True)),
     )

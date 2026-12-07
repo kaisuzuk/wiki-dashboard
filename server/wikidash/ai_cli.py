@@ -5,14 +5,10 @@
         ダッシュボードの外（VSCode など）の作業の記録を、今日の Daily に書き始める
     python ai_cli.py <ポート> done --title <作業名> [--report-file <パス>|-] [--outcome done|paused] [--related <Wiki のパス>]
         その作業の記録を終え、報告（ファイル、- は標準入力）を親（Wiki）の Claude に渡して Daily とタスクの更新を頼む
-    python ai_cli.py <ポート> repos
-    python ai_cli.py <ポート> new --repo <id> --title <作業名> [--related <Wiki のパス>] [--prompt <指示>] [--agent claude|copilot]
-    python ai_cli.py <ポート> finish --outcome done|paused   （子セッションの AI が、自分の作業を終えるとき）
 """
 
 import argparse
 import json
-import os
 import sys
 import urllib.error
 import urllib.request
@@ -41,16 +37,6 @@ def main(argv: list[str]) -> int:
     d.add_argument("--report-file", help="報告を書いたファイル。- なら標準入力から読む")
     d.add_argument("--outcome", choices=("done", "paused"), default="done")
     d.add_argument("--related", help="Wiki の中のタスクのパス")
-    sub.add_parser("repos", help="作業先のリポジトリと AI の一覧")
-    n = sub.add_parser("new", help="子セッションを作る（画面がその作業に切り替わる）")
-    n.add_argument("--repo", required=True)
-    n.add_argument("--title", required=True)
-    n.add_argument("--related")
-    n.add_argument("--prompt", default="")
-    n.add_argument("--agent", default="claude")
-    f = sub.add_parser("finish", help="子セッションの作業を終える（作業記録を終え、この応答の最後の文章を報告として親に渡す）")
-    f.add_argument("--outcome", choices=("done", "paused"), default="done")
-    f.add_argument("--session", default=os.environ.get("WIKIDASH_CHILD"))
     a = p.parse_args(argv)
     try:
         if a.cmd == "start":
@@ -69,25 +55,9 @@ def main(argv: list[str]) -> int:
             print(("作業の記録を終えました。" if r["stopped"] else f"「{a.title}」は記録中ではありませんでした。")
                   + ("報告を親の Claude に渡しました。" if r["delivered"] else "親の Claude に渡せませんでした（ダッシュボードの Wiki のターミナルで Claude が使えるか確かめてください）。"))
             return 0 if r["delivered"] else 1
-        if a.cmd == "repos":
-            info = call(a.port, "GET", "/api/sessions")
-            for r in info["repos"]:
-                print(f"{r['id']}\t{r['name']}\t{r['path']}{'' if r['exists'] else '（フォルダーがない）'}")
-            print("AI: " + ", ".join(x["id"] for x in info["agents"]))
-            return 0
-        if a.cmd == "finish":
-            if not a.session:
-                print("子セッションの中で実行してください（WIKIDASH_CHILD がありません）", file=sys.stderr)
-                return 1
-            call(a.port, "POST", f"/api/sessions/{a.session}/finish", {"outcome": a.outcome, "by": "ai"})
-            print("作業を終える準備ができました。このあと、報告をこの応答の最後の文章として書いてください。書き終わると親に渡ります。")
-            return 0
-        info = call(a.port, "POST", "/api/sessions",
-                    {"repo": a.repo, "agent": a.agent, "title": a.title, "related": a.related, "prompt": a.prompt})
-        print(f"子セッションを作りました（id {info['created']}）。画面がその作業に切り替わります。")
-        return 0
+        return 2
     except urllib.error.HTTPError as e:
-        print(f"作れませんでした：{e.read().decode('utf-8', 'replace')}", file=sys.stderr)
+        print(f"受け付けられませんでした：{e.read().decode('utf-8', 'replace')}", file=sys.stderr)
         return 1
     except OSError as e:
         print(f"ダッシュボードにつながりません：{e}", file=sys.stderr)

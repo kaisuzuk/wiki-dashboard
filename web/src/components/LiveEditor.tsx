@@ -3,7 +3,11 @@ import { Annotation, EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { syntaxHighlighting } from "@codemirror/language";
+import { languages } from "@codemirror/language-data";
+import { classHighlighter } from "@lezer/highlight";
 import { liveMarkdown } from "../markdown/live";
+import { headingLine } from "../markdown/blocks";
 import { findExtension, revealLine } from "../markdown/find";
 import { onReveal, takeReveal } from "../search";
 
@@ -48,7 +52,8 @@ export function LiveEditor({ path, initial, onSave, onChange, onBlur, onOpen, ex
             ...defaultKeymap,
             ...historyKeymap,
           ]),
-          markdown({ base: markdownLanguage }),
+          markdown({ base: markdownLanguage, codeLanguages: languages }), // コードブロックは言語に合わせて色を付ける
+          syntaxHighlighting(classHighlighter),
           EditorView.lineWrapping,
           liveMarkdown(path, (p) => handlers.current.onOpen(p)),
           findExtension(),
@@ -63,7 +68,8 @@ export function LiveEditor({ path, initial, onSave, onChange, onBlur, onOpen, ex
     // 全文検索の結果から開いたときは、その行へスクロールして色を付ける
     const goto = () => {
       const r = takeReveal(path);
-      if (r) requestAnimationFrame(() => revealLine(v, r.line));
+      const line = r?.heading ? headingLine(v.state.doc.toString(), r.heading)?.line : r?.line;
+      if (line) requestAnimationFrame(() => revealLine(v, line));
     };
     goto();
     const off = onReveal(goto);

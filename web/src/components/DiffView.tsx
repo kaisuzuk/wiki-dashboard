@@ -3,6 +3,7 @@ import { api, baseName, gitApi, type DiffSource, type DiffSpec } from "../api";
 import { drafts } from "../drafts";
 import { events } from "../events";
 import { rebaseBlock, replaceLines, resolveLink } from "../markdown/blocks";
+import { followLink } from "../links";
 import { diffLines, diffText, fold, toRows, type Op, type Row } from "../markdown/diff";
 
 type Props = { spec: DiffSpec; onOpen: (path: string) => void; onReviewed?: (path: string) => void };
@@ -34,10 +35,6 @@ function describe(spec: DiffSpec): { title: string; before: string; after: strin
       return { title: `コミット ${time(spec.at)}${spec.message ? `「${spec.message}」` : ""}`, before: "1つ前のコミット", after: "このコミット" };
     case "review":
       return { title: "AI の変更", before: "AI が書き換える前", after: "今のファイル" };
-    case "repo":
-      if (spec.from === "turn") return { title: `AI の編集 ${time(spec.at)}`, before: "応答の前", after: "応答の後" };
-      if (spec.from === "commit") return { title: `コミット ${time(spec.at)}${spec.message ? `「${spec.message}」` : ""}`, before: "1つ前のコミット", after: "このコミット" };
-      return { title: "この作業の変更", before: "作業を始めたとき", after: "今のファイル" };
   }
 }
 
@@ -68,8 +65,8 @@ export function DiffView({ spec, onOpen, onReviewed }: Props) {
     });
   const [opened, setOpened] = useState<Set<number>>(new Set());
   const info = describe(spec);
-  const live = spec.kind === "head" || spec.kind === "draft" || spec.kind === "review" || (spec.kind === "repo" && !spec.from); // 今の内容と比べるものは、変わったら読み直す
-  const code = spec.kind === "repo" && !/\.(md|markdown)$/i.test(spec.path); // Markdown 以外は1行ずつ、ソースで出す
+  const live = spec.kind === "head" || spec.kind === "draft" || spec.kind === "review"; // 今の内容と比べるものは、変わったら読み直す
+  const code = !/\.(md|markdown)$/i.test(spec.path); // Markdown 以外は1行ずつ、ソースで出す
   const mode = code ? "source" : prefs.mode;
 
   const reload = () =>
@@ -85,10 +82,6 @@ export function DiffView({ spec, onOpen, onReviewed }: Props) {
   useEffect(() => {
     if (!live) return;
     const offFiles = events.on((ev) => {
-      if (spec.kind === "repo") {
-        if (ev.type === "repo" && ev.session === spec.session) reload();
-        return;
-      }
       if ((ev.type === "files" && ev.changes.some((c) => c.path === spec.path)) || (ev.type === "git" && ev.what === "commit")) reload();
     });
     const offDrafts = spec.kind === "draft" ? drafts.on(reload) : () => undefined;
@@ -130,9 +123,8 @@ export function DiffView({ spec, onOpen, onReviewed }: Props) {
   const onClick = (e: MouseEvent) => {
     const a = (e.target as HTMLElement).closest("a");
     if (!a) return;
-    const p = resolveLink(spec.path, a.getAttribute("href") ?? "");
     e.preventDefault();
-    if (p !== null) onOpen(p);
+    followLink(spec.path, a.getAttribute("href") ?? "", onOpen);
   };
 
   const content = (o: Op) =>
@@ -201,14 +193,14 @@ export function DiffView({ spec, onOpen, onReviewed }: Props) {
             </div>
           )}
           <button class="btn small" onClick={() => onOpen(spec.path)}>
-            {spec.kind === "repo" ? "ファイルを開く" : "ノートを開く"}
+            {code ? "ファイルを開く" : "ノートを開く"}
           </button>
         </div>
         <div class="diff-bar">
           <span class="diff-sub">
             {info.before} → {info.after}
           </span>
-          {(spec.kind === "claude" || (spec.kind === "repo" && spec.from === "turn")) && spec.prompt && (
+          {spec.kind === "claude" && spec.prompt && (
             <span class="diff-prompt" title={spec.prompt}>
               指示：{spec.prompt}
             </span>
@@ -313,9 +305,6 @@ function ReviewBar({ spec, isNew, onDone }: { spec: Extract<DiffSpec, { kind: "r
 }
 
 export function diffLabel(spec: DiffSpec): string {
-  const mark =
-    spec.kind === "repo"
-      ? { turn: "AI", commit: "履歴", start: "変更" }[spec.from ?? "start"]
-      : { head: "変更", draft: "未保存", save: "保存", claude: "AI", commit: "履歴", review: "確認" }[spec.kind];
+  const mark = { head: "変更", draft: "未保存", save: "保存", claude: "AI", commit: "履歴", review: "確認" }[spec.kind];
   return `${mark}：${baseName(spec.path)}`;
 }

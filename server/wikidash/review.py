@@ -4,13 +4,14 @@ AI はファイルをそのまま書き換え、応答が終わると、変わ�
 確認待ちは、ファイルごとに「AI が最初に書き換える前の内容」（base）を blob で持つ。
 - 承認：確認待ちから外す（内容はそのまま）
 - 元に戻す：base の内容に書き戻す（base がなければ AI が作ったファイルなので消す）
-Daily（`1_daily/`）は確認なしで反映する。どのファイルも、Claude の応答の前の内容にはいつでも戻せる。
+Daily（`1_daily/`）と自動で作り直すファイル（`_index.md` など）は確認なしで反映する。どのファイルも、Claude の応答の前の内容にはいつでも戻せる。
 
 記録は `<履歴>/wikidash/review.json`（Wiki の外）。
 """
 
 from __future__ import annotations
 
+import fnmatch
 import time
 from pathlib import Path
 
@@ -19,15 +20,23 @@ import orjson
 from .wiki.git import GitError, WikiGit
 
 AUTO_APPROVE = ("1_daily/",)  # 確認なしで反映するフォルダー
+AUTO_FILES = ("_index.md",)  # 自動で作り直すファイル（ファイル名か、Wiki からのパスのパターン）
 
 
-def needs_review(path: str) -> bool:
-    return not path.startswith(AUTO_APPROVE)
+def is_auto(path: str, patterns: tuple[str, ...] = AUTO_FILES) -> bool:
+    """自動で作り直すファイル。変更の一覧と確認待ちには出さず、ほかのファイルのコミットに一緒に入れる。"""
+    name = path.rsplit("/", 1)[-1]
+    return any(fnmatch.fnmatchcase(name, p) or fnmatch.fnmatchcase(path, p) for p in patterns)
+
+
+def needs_review(path: str, auto: tuple[str, ...] = AUTO_FILES) -> bool:
+    return not path.startswith(AUTO_APPROVE) and not is_auto(path, auto)
 
 
 class Review:
-    def __init__(self, git: WikiGit):
+    def __init__(self, git: WikiGit, auto: tuple[str, ...] = AUTO_FILES):
         self.git = git
+        self.auto = auto
 
     @property
     def _file(self) -> Path:
@@ -64,7 +73,7 @@ class Review:
             items = self._load()
             for f in turn.get("files", []):
                 path = f["path"]
-                if not needs_review(path):
+                if not needs_review(path, self.auto):
                     continue
                 item = items.get(path)
                 if item is None:
@@ -133,4 +142,4 @@ class Review:
                 self._save(items)
 
 
-__all__ = ["Review", "needs_review", "GitError"]
+__all__ = ["Review", "needs_review", "is_auto", "GitError"]

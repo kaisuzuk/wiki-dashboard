@@ -107,6 +107,17 @@ export function relatedPath(link: string, fromPath: string): string | null {
   return out.join("/");
 }
 
+/** 関連に書かれたリンクのパス（すべて、書かれた順） */
+export function relatedPaths(related: string, fromPath: string): string[] {
+  return [...related.matchAll(/\[[^\]]*\]\([^)]*\)/g)].map((m) => relatedPath(m[0], fromPath)).filter((p): p is string => p !== null);
+}
+
+/** 実績から開くノート：関連のタスクノート（3_tasks/）があればそれ、なければその Daily の時間ブロック */
+export function blockTarget(b: LogBlock, dailyPath: string): { path: string; line?: number } {
+  const task = relatedPaths(b.related, dailyPath).find((p) => p.startsWith("3_tasks/"));
+  return task ? { path: task } : { path: dailyPath, line: b.line + 1 };
+}
+
 function section(lines: string[]): { start: number; end: number } | null {
   const start = lines.findIndex((l) => l.trim() === LOG_HEADING);
   if (start < 0) return null;

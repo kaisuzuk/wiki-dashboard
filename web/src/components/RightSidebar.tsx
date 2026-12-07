@@ -2,10 +2,12 @@ import { autoFocus } from "../focus";
 import { useEffect, useState } from "preact/hooks";
 import { api, ConflictError, type FileData } from "../api";
 import { events } from "../events";
+import { reveal } from "../search";
 import {
   addEntry,
   addPlan,
   baseTitle,
+  blockTarget,
   fromMin,
   dailyPath,
   hhmm,
@@ -32,7 +34,7 @@ import { AiNotices } from "./AiNotices";
 import { Meetings, OutlookPanel, useOutlook } from "./OutlookPanel";
 import { same, Timeline, type Cursor, type Sel } from "./Timeline";
 
-type Props = { onOpen: (path: string) => void; onOpenAi: (session: string, term: string) => void; activePath: string | null };
+type Props = { onOpen: (path: string) => void; onOpenAi: (term: string) => void; activePath: string | null };
 /** あとから入れる1件（実績か予定） */
 export type Draft = { kind: "actual" | "plan"; start: string; end: string; title: string; meeting: boolean; related: string; progress: string };
 type Option = { path: string; label: string };
@@ -365,6 +367,11 @@ export function RightSidebar({ onOpen, onOpenAi, activePath }: Props) {
             onCopyDrag={copyDrag}
             onCreate={(k, m, e) => (setSelected(null), setCursor(null), setDraft(blank(k, m, e)))}
             onRetime={retimeBlock}
+            onOpenBlock={(b) => {
+              const t = blockTarget(b, viewPath);
+              if (t.line) reveal(t.path, t.line, "");
+              onOpen(t.path);
+            }}
             teams={(p) => (offset === 0 ? outlook?.events.find((e) => e.start === p.start && e.title === p.title)?.teams : undefined) ?? undefined}
             draft={draft}
             editor={draft && <DraftForm draft={draft} options={relatedOptions} busy={busy} onChange={setDraft} onSave={save} onCancel={() => setDraft(null)} />}

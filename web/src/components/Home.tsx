@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
-import { api } from "../api";
+import { api, ConflictError, lintApi, type LintIssue } from "../api";
+import { reveal } from "../search";
+import { choices, dateChange, inventory, setFields, type Change, type FixGroup } from "../inventory";
 import { events } from "../events";
 import { addDays, DAYS, md, readItems, RULES, triage, type Entry, type HomeFile, type Line, type Triage } from "../home";
 import { ymd } from "../worklog";
 
 type Props = { onOpen: (path: string) => void; review?: number; onReview?: () => void };
 
-const WATCH = /^(1_daily|2_projects|3_tasks)\//;
+const WATCH = /^(1_daily|2_projects|3_tasks|4_incidents|5_notes)\//;
 const WEEKDAY = "日月火水木金土";
 const dow = (d: string) => {
   const [y, m, dd] = d.split("-").map(Number);
@@ -16,16 +18,18 @@ const dow = (d: string) => {
 
 export function Home({ onOpen, review = 0, onReview }: Props) {
   const [files, setFiles] = useState<HomeFile[] | null>(null);
+  const [lint, setLint] = useState<LintIssue[]>([]);
   const [error, setError] = useState(false);
   const [today, setToday] = useState(() => ymd(new Date()));
 
   useEffect(() => {
     let timer: number | undefined;
-    const load = () =>
+    const load = () => (
+      lintApi.all().then(setLint, () => undefined),
       api.home(addDays(ymd(new Date()), -DAYS.dailyLookback)).then(
         (r) => (setFiles(r.files), setError(false), setToday(ymd(new Date()))),
         () => setError(true),
-      );
+      ));
     load();
     const off = events.on((ev) => {
       if (ev.type === "files" && ev.changes.some((c) => WATCH.test(c.path))) {
@@ -37,9 +41,11 @@ export function Home({ onOpen, review = 0, onReview }: Props) {
     return () => (off(), clearTimeout(timer), clearInterval(tick));
   }, []);
 
-  const t = useMemo(() => triage(files ? readItems(files, today) : [], today), [files, today]);
+  const items = useMemo(() => (files ? readItems(files, today) : []), [files, today]);
+  const t = useMemo(() => triage(items, today), [items, today]);
+  const fixes = useMemo(() => inventory(items, today, lint), [items, today, lint]);
   const [, m, d] = today.split("-").map(Number);
-  const p = { t, today, loaded: !!files, onOpen };
+  const p = { t, today, loaded: !!files, onOpen, fixes };
 
   return (
     <div class="home">
@@ -64,7 +70,7 @@ function summary(t: Triage): string {
   return `今日やるのは${n}件。${a ? `先に片づけるものが${a}件あります。` : "先に片づけるものはありません。"}`;
 }
 
-type ViewProps = { t: Triage; today: string; loaded: boolean; onOpen: (p: string) => void };
+type ViewProps = { t: Triage; today: string; loaded: boolean; onOpen: (p: string) => void; fixes: FixGroup[] };
 
 const RULE_OF = {
   attention: [RULES.due.rule.replace(/のうち.*$/, "のうち、期限を過ぎたもの"), RULES.check.rule, RULES.stalled.rule],
@@ -77,7 +83,9 @@ const RULE_OF = {
  * 1画面に収まるホーム。左に「今日やる」と「待っているもの・動いている案件」、右に「先に片づける」。
  * 列の高さから各まとまりに出せる行数を決め、入らない分は「ほか N件」にまとめる。押すとそのまとまりの枠の中だけで全部を見られる。
  */
-function Board({ t, loaded, onOpen }: ViewProps) {
+function Board({ t, today, loaded, onOpen, fixes }: ViewProps) {
+  const [sorting, setSorting] = useState(false);
+  const nFix = new Set(fixes.flatMap((g) => g.fixes.map((f) => f.item.path))).size;
   const row = { onOpen };
   const lines = (ls: Line[]) => ls.map((l) => <Row key={l.item.path} line={l} {...row} />);
   const [left, leftH] = useHeight();
@@ -115,9 +123,22 @@ function Board({ t, loaded, onOpen }: ViewProps) {
           </div>
         </div>
         <div class="board-col" ref={right}>
-          <Block cls="attention" title="先に片づける" n={t.attention.length} rules="attention" limit={limA} {...common} empty="ありません">
-            {lines(t.attention)}
-          </Block>
+          {sorting ? (
+            <Inventory groups={fixes} today={today} onOpen={onOpen} onClose={() => setSorting(false)} />
+          ) : (
+            <Block
+              cls="attention"
+              title="先に片づける"
+              n={t.attention.length}
+              rules="attention"
+              limit={limA}
+              {...common}
+              empty="ありません"
+              action={nFix > 0 && <button class="fold" onClick={() => setSorting(true)}>棚卸 {nFix}件</button>}
+            >
+              {lines(t.attention)}
+            </Block>
+          )}
         </div>
       </div>
     </div>
@@ -144,7 +165,7 @@ function useHeight(): [(el: HTMLDivElement | null) => void, number] {
 }
 
 /** 見出しと、limit 行までの一覧。入らない分は「ほか N件」。押すと limit 行の高さのまま枠の中でスクロールして全部を見られる。 */
-function Block(p: { cls?: string; title: string; n: number; rules: keyof typeof RULE_OF; limit: number; loaded: boolean; empty: string; children: ComponentChildren[] }) {
+function Block(p: { cls?: string; title: string; n: number; rules: keyof typeof RULE_OF; limit: number; loaded: boolean; empty: string; children: ComponentChildren[]; action?: ComponentChildren }) {
   const [all, setAll] = useState(false);
   const items = p.children;
   const over = !all && items.length > p.limit;
@@ -159,6 +180,7 @@ function Block(p: { cls?: string; title: string; n: number; rules: keyof typeof 
             たたむ
           </button>
         )}
+        {p.action}
       </h2>
       {p.loaded && p.n === 0 && <p class="empty">{p.empty}</p>}
       <ul class={`rows${all ? " all" : ""}`} style={all ? { maxHeight: `${p.limit * ROW_H}px` } : undefined}>
@@ -200,5 +222,123 @@ function Project({ e, onOpen }: { e: Entry; onOpen: (p: string) => void }) {
         {pg.done}/{pg.total}
       </span>
     </li>
+  );
+}
+
+/** 冒頭の管理情報を書き換える（ほかで変わっていたら読み直して3回まで） */
+async function writeFields(path: string, change: Change) {
+  for (let n = 0; n < 3; n++) {
+    const f = await api.read(path);
+    try {
+      await api.write(path, setFields(f.text, change), f.hash);
+      return;
+    } catch (e) {
+      if (!(e instanceof ConflictError)) throw e;
+    }
+  }
+  throw new Error("conflict");
+}
+
+/**
+ * 要確認の棚卸：先に片づけるの枠の中で、直し方ごとのまとまりに並べて1件ずつ、または選んだものをまとめて片づける。
+ */
+function Inventory({ groups, today, onOpen, onClose }: { groups: FixGroup[]; today: string; onOpen: (p: string) => void; onClose: () => void }) {
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const key = (g: FixGroup, i: { path: string }) => `${g.kind}:${i.path}`;
+  const apply = async (paths: string[], change: Change) => {
+    setBusy(true);
+    setError("");
+    const failed: string[] = [];
+    for (const p of paths) await writeFields(p, change).catch(() => failed.push(p));
+    if (failed.length) setError(`${failed.length}件を書き換えられませんでした`);
+    setPicked(new Set());
+    setBusy(false);
+  };
+  const actions = (g: FixGroup, paths: string[]) => (
+    <span class="inv-actions">
+      {choices(g.kind, today).map((c) => (
+        <button key={c.label} disabled={busy || !paths.length} onClick={() => apply(paths, c.change)}>
+          {c.label}
+        </button>
+      ))}
+      {g.kind !== "status" && (
+        <input
+          type="date"
+          disabled={busy || !paths.length}
+          min={today}
+          onChange={(e) => {
+            const v = (e.target as HTMLInputElement).value;
+            const c = v && dateChange(g.kind, v);
+            if (c) apply(paths, c);
+          }}
+        />
+      )}
+    </span>
+  );
+  return (
+    <section class="block attention inventory">
+      <h2>
+        棚卸
+        <button class="fold" onClick={onClose}>
+          戻る
+        </button>
+      </h2>
+      {error && <p class="note-error">{error}</p>}
+      {groups.length === 0 && <p class="empty">片づけるものはありません</p>}
+      <div class="inv-body">
+        {groups.map((g) => {
+          const sel = g.fixes.filter((f) => picked.has(key(g, f.item))).map((f) => f.item.path);
+          const all = sel.length === g.fixes.length;
+          const toggle = (k: string[], on: boolean) =>
+            setPicked((s) => {
+              const n = new Set(s);
+              k.forEach((x) => (on ? n.add(x) : n.delete(x)));
+              return n;
+            });
+          return (
+            <div class="inv-group" key={g.kind}>
+              <div class="inv-head">
+                <label>
+                  {g.kind !== "lint" && <input type="checkbox" checked={all} onChange={() => toggle(g.fixes.map((f) => key(g, f.item)), !all)} />}
+                  {g.label}
+                  <span class="n">{g.fixes.length}</span>
+                </label>
+                {sel.length > 0 && (
+                  <>
+                    <span class="inv-sel">{sel.length}件を</span>
+                    {actions(g, sel)}
+                  </>
+                )}
+              </div>
+              <ul>
+                {g.fixes.map((f) => (
+                  <li class="inv-row" key={f.item.path}>
+                    {g.kind !== "lint" && (
+                      <input type="checkbox" checked={picked.has(key(g, f.item))} onChange={(e) => toggle([key(g, f.item)], (e.target as HTMLInputElement).checked)} />
+                    )}
+                    <button
+                      class="row-title"
+                      title={f.item.path}
+                      onClick={() => {
+                        if (f.line) reveal(f.item.path, f.line, "");
+                        onOpen(f.item.path);
+                      }}
+                    >
+                      {f.item.title}
+                    </button>
+                    <span class="row-note warn" title={f.detail}>
+                      {f.note}
+                    </span>
+                    {sel.length === 0 && g.kind !== "lint" && actions(g, [f.item.path])}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }

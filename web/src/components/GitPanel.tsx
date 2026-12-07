@@ -66,6 +66,15 @@ export function GitPanel({ activePath, onDiff, view, onView: setView }: Props) {
   const [saves, setSaves] = useState<SaveRecord[] | null>(null);
   const [commits, setCommits] = useState<Commit[] | null>(null);
   const [onlyFile, setOnlyFile] = useState(true);
+  /** 履歴で開いているまとまり（初めはたたむ） */
+  const [opened, setOpened] = useState<Set<string>>(new Set());
+  const toggle = (key: string) =>
+    setOpened((o) => {
+      const n = new Set(o);
+      if (n.has(key)) n.delete(key);
+      else n.add(key);
+      return n;
+    });
   const timer = useRef<number | undefined>(undefined);
 
   const file = activePath && !activePath.startsWith("diff:") ? activePath : null;
@@ -106,6 +115,17 @@ export function GitPanel({ activePath, onDiff, view, onView: setView }: Props) {
   const review = status?.review ?? [];
   const inReview = new Set(review.map((r) => r.path));
   const changes = (status?.changes ?? []).filter((c) => !inReview.has(c.path));
+  /** 形式の検査で見つかったところ（ファイルの行の右に「!」。マウスを置くと中身） */
+  const lintMark = (path: string) => {
+    const found = status?.lint?.[path];
+    if (!found?.length) return null;
+    const error = found.some((i) => i.level === "error");
+    return (
+      <span class={`g-lint${error ? " error" : ""}`} title={found.map((i) => `${i.line}行目：${i.message}`).join("\n")}>
+        !{found.length}
+      </span>
+    );
+  };
 
   const approveAll = async () => {
     setBusy(true);
@@ -158,9 +178,12 @@ export function GitPanel({ activePath, onDiff, view, onView: setView }: Props) {
                 kind={r.kind}
                 time={when(r.updated)}
                 extra={
-                  <span class="g-stat" title={r.prompts.join("\n")}>
-                    <span class="add">＋{r.added}</span> <span class="del">−{r.removed}</span>
-                  </span>
+                  <>
+                    {lintMark(r.path)}
+                    <span class="g-stat" title={r.prompts.join("\n")}>
+                      <span class="add">＋{r.added}</span> <span class="del">−{r.removed}</span>
+                    </span>
+                  </>
                 }
                 onOpen={() => onDiff({ kind: "review", path: r.path })}
               />
@@ -189,6 +212,7 @@ export function GitPanel({ activePath, onDiff, view, onView: setView }: Props) {
             key={c.path}
             path={c.path}
             kind={c.kind}
+            extra={lintMark(c.path)}
             checked={!unchecked.has(c.path)}
             onCheck={(v) =>
               setUnchecked((u) => {
@@ -243,18 +267,23 @@ export function GitPanel({ activePath, onDiff, view, onView: setView }: Props) {
         {file && <Scope onlyFile={onlyFile} setOnlyFile={setOnlyFile} file={file} />}
         <div class="g-list">
           {turns && saves && commits && entries.length === 0 && <div class="g-none">ありません</div>}
-          {entries.map((e) => (
-            <div class={`g-turn${e.type === "commit" ? " commit" : ""}`} key={e.key}>
-              <div class="g-turn-head" title={e.title}>
-                <span class="g-time">{when(e.at)}</span>
-                {e.type === "commit" && <span class="g-tag">コミット</span>}
-                <span class="g-prompt">{e.title}</span>
+          {entries.map((e) => {
+            const open = opened.has(e.key);
+            return (
+              <div class={`g-turn${e.type === "commit" ? " commit" : ""}`} key={e.key}>
+                <button class="g-turn-head" title={e.title} aria-expanded={open} onClick={() => toggle(e.key)}>
+                  <span class="g-caret">{open ? "⌄" : "›"}</span>
+                  <span class="g-time">{when(e.at)}</span>
+                  {e.type === "commit" && <span class="g-tag">コミット</span>}
+                  <span class="g-prompt">{e.title}</span>
+                  <span class="g-count">{e.files.length}</span>
+                </button>
+                {open && e.files.map((f) => (
+                  <FileRow key={f.path} path={f.path} kind={f.kind} onOpen={() => onDiff(f.spec)} />
+                ))}
               </div>
-              {e.files.map((f) => (
-                <FileRow key={f.path} path={f.path} kind={f.kind} onOpen={() => onDiff(f.spec)} />
-              ))}
-            </div>
-          ))}
+            );
+          })}
         </div>
       </>
     );

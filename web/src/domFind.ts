@@ -28,13 +28,25 @@ function textNodes(root: Element): Text[] {
 
 export function domMatches(root: Element, q: FindQuery): Range[] | null {
   const ranges: Range[] = [];
-  for (const node of textNodes(root)) {
-    const ms = findAll(node.data, q);
+  // 色を付けたソースの表示は1行（.ln）を1つの文字列として探す（語が色の断片に分かれていても見つける）
+  const lines = root.querySelectorAll("pre.note-raw > .ln");
+  const groups = lines.length ? [...lines].map((el) => textNodes(el)) : textNodes(root).map((n) => [n]);
+  for (const nodes of groups) {
+    const ms = findAll(nodes.map((n) => n.data).join(""), q);
     if (ms === null) return null;
+    const at = (pos: number, end: boolean): [Text, number] => {
+      let off = 0;
+      for (const n of nodes) {
+        if (pos < off + n.data.length || (end && pos === off + n.data.length)) return [n, pos - off];
+        off += n.data.length;
+      }
+      const last = nodes[nodes.length - 1];
+      return [last, last.data.length];
+    };
     for (const m of ms) {
       const r = document.createRange();
-      r.setStart(node, m.from);
-      r.setEnd(node, m.to);
+      r.setStart(...at(m.from, false));
+      r.setEnd(...at(m.to, true));
       ranges.push(r);
     }
   }
@@ -66,7 +78,13 @@ export function revealInDom(root: Element, line: number, text: string) {
   let range: Range | null = null;
   const pre = root.querySelector("pre.repo-code, pre.note-raw");
   const node = pre?.firstChild;
-  if (node instanceof Text) {
+  const lineEls = pre?.querySelectorAll(":scope > .ln");
+  if (lineEls?.length) {
+    // 色を付けたソースの表示：1行が1つの .ln
+    const el = lineEls[Math.max(1, Math.min(line, lineEls.length)) - 1];
+    range = document.createRange();
+    range.selectNodeContents(el);
+  } else if (node instanceof Text) {
     // ソースの表示：行の位置がそのまま分かる
     const lines = node.data.split("\n");
     const n = Math.max(1, Math.min(line, lines.length));

@@ -4,6 +4,8 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { termApi, type TermState } from "../api";
+import { searchApi, reveal, revealHeading } from "../search";
+import { cellText, findLinks, wikiPath, type TermLink } from "../termLinks";
 
 /** 見えているターミナルに入力を移す合図 */
 export const TERM_FOCUS = "wikidash:term-focus";
@@ -21,28 +23,30 @@ type Props = {
   open: boolean;
   height: number;
   active: string | null;
-  /** 子セッションでは、そのセッションのターミナルだけを出す。なければ Wiki のターミナル（子セッション以外） */
-  only?: string[];
   onActive: (id: string) => void;
   onHeight: (h: number) => void;
   onClose: () => void;
   /** ターミナルの右に並べるもの（AI の作業） */
   side?: ComponentChildren;
+  /** ターミナルに出た Wiki のファイルを開く */
+  onOpenFile: (path: string) => void;
 };
 
 /** 下部パネル：設定ファイルで決めたコマンド（Claude Code・Copilot CLI など）のターミナルをタブで切り替える */
-export function TerminalPanel({ open, height, active, only, onActive, onHeight, onClose, side }: Props) {
+export function TerminalPanel({ open, height, active, onActive, onHeight, onClose, side, onOpenFile }: Props) {
   const [items, setItems] = useState<TermState[]>([]);
+  const [wiki, setWiki] = useState("");
+  const openFile = useRef(onOpenFile);
+  openFile.current = onOpenFile;
   const [opened, setOpened] = useState<string[]>([]); // 一度でも開いたタブ（つないだままにする）
   const [confirm, setConfirm] = useState(false);
   const handles = useRef(new Map<string, TermHandle>());
 
-  const onlyKey = only?.join(",") ?? "";
   useEffect(() => {
-    termApi.list().then(setItems, () => undefined);
-  }, [onlyKey]);
+    termApi.list().then((r) => (setItems(r.terminals), setWiki(r.wiki)), () => undefined);
+  }, []);
 
-  const shown = items.filter((t) => (only ? only.includes(t.id) : !t.id.startsWith("s-")));
+  const shown = items;
   const current = shown.find((t) => t.id === active) ?? shown[0];
   useEffect(() => {
     if (open && current && !opened.includes(current.id)) setOpened((o) => [...o, current.id]);
@@ -110,6 +114,8 @@ export function TerminalPanel({ open, height, active, only, onActive, onHeight, 
                 onState={onState}
                 register={(h) => (h ? handles.current.set(t.id, h) : handles.current.delete(t.id))}
                 onStart={() => handles.current.get(t.id)?.send("start")}
+                wiki={wiki}
+                onOpenFile={(p) => openFile.current(p)}
               />
             ) : null,
           )}
@@ -142,9 +148,22 @@ type ViewProps = {
   onState: (s: TermState) => void;
   register: (h: TermHandle | null) => void;
   onStart: () => void;
+  wiki: string;
+  onOpenFile: (path: string) => void;
 };
 
-function TermView({ state, visible, onState, register, onStart }: ViewProps) {
+/** Wiki のファイルの一覧（ターミナルのリンクに使う。15秒たったら取り直す） */
+let known: { at: number; files: Promise<Set<string>> } | null = null;
+function wikiFiles(): Promise<Set<string>> {
+  if (!known || Date.now() - known.at > 15_000) {
+    known = { at: Date.now(), files: searchApi.files("wiki").then((f) => new Set(f), () => new Set()) };
+  }
+  return known.files;
+}
+
+function TermView({ state, visible, onState, register, onStart, wiki, onOpenFile }: ViewProps) {
+  const where = useRef({ wiki, cwd: state.cwd, open: onOpenFile });
+  where.current = { wiki, cwd: state.cwd, open: onOpenFile };
   const box = useRef<HTMLDivElement>(null);
   const fitRef = useRef<() => void>(() => undefined);
   const [online, setOnline] = useState(true);
@@ -217,6 +236,40 @@ function TermView({ state, visible, onState, register, onStart }: ViewProps) {
     doFit();
     connect();
     const dataSub = term.onData((d) => send({ t: "in", d }));
+    // ファイルのパスと URL を押して開く（Wiki の中にあるファイルだけ）
+    const linkSub = term.registerLinkProvider({
+      provideLinks: (y, done) => {
+        const line = term.buffer.active.getLine(y - 1);
+        const { wiki: root, cwd } = where.current;
+        if (!line || !root) return done(undefined);
+        const cells = [];
+        for (let x = 0; x < line.length; x++) {
+          const c = line.getCell(x);
+          cells.push({ chars: c?.getChars() ?? "", width: c?.getWidth() ?? 1 });
+        }
+        const { text, col, width } = cellText(cells);
+        const found = findLinks(text);
+        if (found.length === 0) return done(undefined);
+        wikiFiles().then((files) => {
+          const links = found.flatMap((l: TermLink) => {
+            const rel = l.path ? wikiPath(l.path, cwd, root) : null;
+            if (!l.url && !(rel && files.has(rel))) return [];
+            return [{
+              range: { start: { x: col[l.start] + 1, y }, end: { x: col[l.end - 1] + width[l.end - 1], y } },
+              text: l.text,
+              decorations: { underline: true, pointerCursor: true },
+              activate: () => {
+                if (l.url) return void window.open(l.url, "_blank", "noopener,noreferrer");
+                if (l.heading) revealHeading(rel!, l.heading);
+                else if (l.line) reveal(rel!, l.line, "");
+                where.current.open(rel!);
+              },
+            }];
+          });
+          done(links.length ? links : undefined);
+        });
+      },
+    });
     const ro = new ResizeObserver(() => doFit());
     ro.observe(box.current!);
     register({ send: (t) => send({ t, cols: term.cols, rows: term.rows }) });
@@ -227,6 +280,7 @@ function TermView({ state, visible, onState, register, onStart }: ViewProps) {
       register(null);
       ro.disconnect();
       dataSub.dispose();
+      linkSub.dispose();
       ws?.close();
       term.dispose();
     };

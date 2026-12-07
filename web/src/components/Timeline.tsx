@@ -23,6 +23,8 @@ type Props = {
   /** 空いているところをドラッグかダブルクリックした（その時間で入れる） */
   onCreate: (kind: Kind, start: number, end?: number) => void;
   onRetime: (b: LogBlock, start: string, end: string | null) => Promise<unknown>;
+  /** 実績のノートを開く（ダブルクリックか右上の印） */
+  onOpenBlock?: (b: LogBlock) => void;
   /** 予定の Teams 会議のリンク（Outlook から取り込んだ今日の予定だけ） */
   teams?: (p: PlanItem) => string | undefined;
   /** 入れようとしている時間（タイムラインの上にその場で出す） */
@@ -121,7 +123,7 @@ const area = (kind: Kind) => ({ left: `var(--${kind}-left)`, width: `var(--${kin
 export const same = (s: Sel | null, kind: Sel["kind"], x: { start: string; end: string | null; title: string }) =>
   !!s && s.kind === kind && s.start === x.start && s.end === x.end && s.title === x.title;
 
-export function Timeline({ plan, blocks, now, isToday, busy, ready, selected, onSelect, cursor, onCursor, onCopyDrag, onCreate, onRetime, teams, draft, editor }: Props) {
+export function Timeline({ plan, blocks, now, isToday, busy, ready, selected, onSelect, cursor, onCursor, onCopyDrag, onCreate, onRetime, onOpenBlock, teams, draft, editor }: Props) {
   const [drag, setDrag] = useState<Drag | null>(null);
   const [pick, setPick] = useState<Pick | null>(null);
   const [saving, setSaving] = useState<{ key: number; start: number; end: number | null } | null>(null);
@@ -354,6 +356,7 @@ export function Timeline({ plan, blocks, now, isToday, busy, ready, selected, on
               onPointerMove={move}
               onPointerUp={() => up(b, key)}
               onPointerCancel={() => setDrag(null)}
+              onDblClick={() => onOpenBlock?.(b)}
             >
               <span class="grip top" onPointerDown={(e) => down(e, b, "start")} onPointerMove={move} onPointerUp={() => up(b, key)} />
               <span class="sched-time">{one ? fromMin(v.start) : `${fromMin(v.start)}〜${v.end === null ? "" : b.endUnknown && !active ? "?" : fromMin(v.end)}`}</span>
@@ -361,6 +364,17 @@ export function Timeline({ plan, blocks, now, isToday, busy, ready, selected, on
                 {unfilled(b.progress) && !b.meeting && (b.end !== null || b.endUnknown) && <span class="badge" title="進捗が未記入" />}
                 {b.title}
               </span>
+              {onOpenBlock && !active && (
+                <button
+                  type="button"
+                  class="sched-teams sched-open"
+                  title="ノートを開く"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => (e.stopPropagation(), onOpenBlock(b))}
+                >
+                  ↗
+                </button>
+              )}
               {(b.end !== null || b.endUnknown) && <span class="grip bottom" onPointerDown={(e) => down(e, b, "end")} onPointerMove={move} onPointerUp={() => up(b, key)} />}
             </div>
           );

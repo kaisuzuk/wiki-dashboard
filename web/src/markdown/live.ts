@@ -1,8 +1,9 @@
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { StateEffect, StateField, type EditorState, type Range } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
-import type { SyntaxNode } from "@lezer/common";
+import { IterMode, type SyntaxNode } from "@lezer/common";
 import { api } from "../api";
+import { followLink } from "../links";
 import { createMarkdown, resolveLink } from "./blocks";
 
 /**
@@ -140,6 +141,7 @@ export function liveMarkdown(path: string, onOpen: (path: string) => void) {
     };
 
     tree.iterate({
+      mode: IterMode.IgnoreMounts, // コードブロックの中の言語の木（色付けに使う）には入らない
       enter: (ref) => {
         const node = ref.node;
         const name = ref.name;
@@ -278,10 +280,7 @@ export function liveMarkdown(path: string, onOpen: (path: string) => void) {
       const href = link.getAttribute("data-href") ?? "";
       if (!href) return false;
       e.preventDefault();
-      if (href.startsWith("#")) return true;
-      const target = resolveLink(path, href);
-      if (target !== null) onOpen(target);
-      else window.open(href, "_blank", "noopener,noreferrer");
+      if (!followLink(path, href, onOpen)) window.open(href, "_blank", "noopener,noreferrer");
       return true;
     },
   });
