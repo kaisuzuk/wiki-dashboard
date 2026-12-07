@@ -9,7 +9,7 @@ import { setMain, setPaused, useWorkState, type Paused } from "../workState";
 import { baseTitle, fromMin, hhmm, parseLog, running, INTERRUPT, isInterrupt, startEntry, stopEntry, toMin, unfilled, ymd, type LogBlock } from "../worklog";
 
 type Props = { text: string | null; now: Date };
-type Form = { kind: "interrupt"; memo: string; note: string } | { kind: "end"; pause: boolean; progress: string; remaining: string };
+type Form = { kind: "interrupt"; memo: string; note: string };
 
 const duration = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}時間${m % 60}分` : `${m}分`);
 
@@ -105,11 +105,12 @@ export function NowCard({ text, now }: Props) {
     );
   };
 
-  const finish = async (pause: boolean, progress: string, remaining: string) => {
+  /** 終了・中断はボタンだけで記録する（進捗と残課題は「未記入」。あとで AI が埋めるか、Daily で書く） */
+  const finish = async (pause: boolean) => {
     if (!block || busy) return;
     const end = hhmm(new Date());
     const info = asPaused(block, end);
-    if (!(await run((t) => stopEntry(t, end, { progress, remaining, pause })))) return;
+    if (!(await run((t) => stopEntry(t, end, { pause })))) return;
     setForm(null);
     const shown = toMin(end) > toMin(block.start) ? end : fromMin(toMin(block.start) + 1);
     setMsg({ text: `${block.start}〜${shown} ${block.title}${pause ? "（中断）" : ""} を記録しました` });
@@ -198,19 +199,6 @@ export function NowCard({ text, now }: Props) {
             </button>
           </div>
         </form>
-      ) : form?.kind === "end" ? (
-        <form class="rec-form" onSubmit={(e) => (e.preventDefault(), finish(form.pause, form.progress, form.remaining))} onKeyDown={keys}>
-          <input placeholder="進捗" value={form.progress} onInput={(e) => setForm({ ...form, progress: e.currentTarget.value })} ref={autoFocus} />
-          <input placeholder="残課題" value={form.remaining} onInput={(e) => setForm({ ...form, remaining: e.currentTarget.value })} />
-          <div class="rec-btns">
-            <button type="button" class="btn" onClick={() => setForm(null)}>
-              やめる
-            </button>
-            <button type="submit" class="btn pri" disabled={busy}>
-              {form.pause ? "中断を記録" : "終了を記録"}
-            </button>
-          </div>
-        </form>
       ) : (
         <div class="rec-btns">
           <button class="btn" disabled={busy} onClick={() => setForm({ kind: "interrupt", memo: "", note: "" })}>
@@ -218,11 +206,11 @@ export function NowCard({ text, now }: Props) {
           </button>
           <span class="fill" />
           {!inInterrupt && (
-            <button class="btn" disabled={busy} onClick={() => setForm({ kind: "end", pause: true, progress: "", remaining: "" })}>
+            <button class="btn" disabled={busy} onClick={() => finish(true)}>
               中断
             </button>
           )}
-          <button class={`btn${inInterrupt && main ? "" : " pri"}`} disabled={busy} onClick={() => setForm({ kind: "end", pause: false, progress: "", remaining: "" })}>
+          <button class={`btn${inInterrupt && main ? "" : " pri"}`} disabled={busy} onClick={() => finish(false)}>
             終了
           </button>
         </div>
