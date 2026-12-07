@@ -3,7 +3,8 @@ import { useEffect, useState } from "preact/hooks";
 import { aiApi } from "../api";
 import { useAi } from "../ai";
 import { autoFocus } from "../focus";
-import { changeToday } from "../recordWork";
+import { changeToday, startWork } from "../recordWork";
+import { loadOptions } from "./RightSidebar";
 import { setMain, setPaused, useWorkState, type Paused } from "../workState";
 import { baseTitle, fromMin, hhmm, parseLog, running, INTERRUPT, isInterrupt, startEntry, stopEntry, toMin, unfilled, ymd, type LogBlock } from "../worklog";
 
@@ -24,6 +25,19 @@ export function NowCard({ text, now }: Props) {
   const [form, setForm] = useState<Form | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; warn?: boolean } | null>(null);
+  // 記録していないときの入力欄（作業名と関連）
+  const [title, setTitle] = useState("");
+  const [related, setRelated] = useState("");
+  const [options, setOptions] = useState<{ path: string; label: string }[]>([]);
+  const start = async () => {
+    const t = title.trim();
+    if (!t || busy) return;
+    setBusy(true);
+    const ok = await startWork(t, related || null).catch(() => false);
+    setBusy(false);
+    if (ok) (setTitle(""), setRelated(""));
+    else setMsg({ text: "作業記録を始められませんでした", warn: true });
+  };
 
   useEffect(() => {
     if (!msg) return;
@@ -129,6 +143,31 @@ export function NowCard({ text, now }: Props) {
   const body = !block ? (
     <div class="now-idle">
       <div class="now-idle-title">記録していません</div>
+      <div class="now-start">
+        <input
+          placeholder="作業名"
+          value={title}
+          disabled={busy}
+          onInput={(e) => setTitle(e.currentTarget.value)}
+          onKeyDown={(e) => e.key === "Enter" && !e.isComposing && start()}
+        />
+        <select
+          value={related}
+          title="関連"
+          onFocus={() => options.length || loadOptions().then(setOptions)}
+          onChange={(e) => setRelated(e.currentTarget.value)}
+        >
+          <option value="">関連なし</option>
+          {options.map((o) => (
+            <option key={o.path} value={o.path}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+        <button class="btn small pri" disabled={busy || !title.trim()} onClick={start}>
+          開始
+        </button>
+      </div>
       {last && (
         <div class="rec-time" title={last.title}>
           最後の記録：{last.end} {last.title}
