@@ -355,3 +355,42 @@ def test_worklog_working_and_unknown_end():
     assert "### 10:00〜10:30 A\n\n- 関連: なし\n- 進捗: 未記入" in worklog.stop_entry(t, "10:30")
     for h in ("### 09:00〜 B（終了時刻未記録）", "### 09:00〜（終了時刻未記録） B"):
         assert worklog.running(f"# d\n\n## 作業ログ\n\n{h}\n\n- 進捗: 未記入\n") is None
+
+
+def test_work_outside_dashboard(make, monkeypatch, wiki):
+    """ai_cli.py start / done：ダッシュボードの外の作業を記録し、報告を親の Claude に渡す"""
+    import datetime as dt
+    from wikidash.app import daily_path
+    from wikidash.term.session import Session
+    started: list[tuple] = []
+    monkeypatch.setattr(Session, "available", lambda self: True)
+    monkeypatch.setattr(Session, "start", lambda self: started.append((self.profile.id, self.once_args)))
+    daily = wiki / daily_path(dt.date.today())
+    with make() as c:
+        assert c.post("/api/work/start", json={"title": " 検索の改修 ", "related": "3_tasks/性能測定.md"}).status_code == 403
+        assert c.post("/api/work/start", json={"title": ""}, headers=W).status_code == 400
+        assert c.post("/api/work/start", json={"title": "x", "related": "99_secrets/a.md"}, headers=W).status_code == 400
+        r = c.post("/api/work/start", json={"title": " 検索の改修 ", "related": "3_tasks/性能測定.md"}, headers=W)
+        assert r.status_code == 200 and r.json()["title"] == "検索の改修"
+        text = daily.read_text(encoding="utf-8")
+        assert "〜 検索の改修\n\n- 関連: [性能測定](" in text and "- 進捗: 作業中" in text
+        r = c.post("/api/work/done", json={"title": "検索の改修", "report": "## 結果\n直した", "outcome": "paused"}, headers=W)
+        assert r.json() == {"stopped": True, "delivered": True}
+        assert "検索の改修（中断）" in daily.read_text(encoding="utf-8")
+        pid, args = started[0]
+        assert pid == "claude" and "## 結果\n直した" in args[0] and "「検索の改修（中断）」" in args[0] and "work-session" in args[0]
+        # 記録中でなくても報告は渡す
+        assert c.post("/api/work/done", json={"title": "別の作業"}, headers=W).json() == {"stopped": False, "delivered": True}
+
+
+def test_ai_cli_start_and_done(tmp_path, monkeypatch, capsys):
+    from wikidash import ai_cli
+    calls = []
+    monkeypatch.setattr(ai_cli, "call", lambda port, method, path, body=None: calls.append((path, body)) or (
+        {"title": body["title"], "daily": "1_daily/d.md"} if path.endswith("start") else {"stopped": True, "delivered": True}))
+    assert ai_cli.main(["8765", "start", "--title", "A", "--related", "3_tasks/a.md"]) == 0
+    rep = tmp_path / "r.md"
+    rep.write_text("## 結果\nできた\n", encoding="utf-8")
+    assert ai_cli.main(["8765", "done", "--title", "A", "--report-file", str(rep)]) == 0
+    assert calls == [("/api/work/start", {"title": "A", "related": "3_tasks/a.md"}),
+                     ("/api/work/done", {"title": "A", "report": "## 結果\nできた\n", "outcome": "done", "related": None})]

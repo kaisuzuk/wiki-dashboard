@@ -9,45 +9,28 @@ import { label, loadOptions } from "./RightSidebar";
 
 const md = createMarkdown();
 const agentName = (info: SessionsInfo | null, id: string) => info?.agents.find((a) => a.id === id)?.name ?? id;
-/** リポジトリを選ばない＝AI なしで作業記録だけを始める */
-const NONE = "-";
 const repoOf = (info: SessionsInfo | null, id: string) => info?.repos.find((r) => r.id === id);
 
-/** 新しい作業（子セッション）を作る。画面の中で入力する（モーダルにしない）。 */
-export function NewSession({ info, onCreated, onRecorded, title: initialTitle, related: initial }: {
-  info: SessionsInfo | null; onCreated: (c: Child) => void; onRecorded: () => void; title?: string; related?: string | null;
+/** 新しい作業：作業名と関連を入れて、今日の Daily に作業記録を始める。作業はダッシュボードの外で行う。 */
+export function NewSession({ onRecorded, title: initialTitle, related: initial }: {
+  onRecorded: () => void; title?: string; related?: string | null;
 }) {
   const [title, setTitle] = useState(initialTitle ?? "");
-  const [repo, setRepo] = useState("");
-  const [agent, setAgent] = useState("");
   const [related, setRelated] = useState(initial ?? "");
-  const [prompt, setPrompt] = useState("");
   const [options, setOptions] = useState<{ path: string; label: string }[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => void loadOptions().then(setOptions), []);
-  useEffect(() => {
-    if (info && !repo) setRepo(info.repos.find((r) => r.exists)?.id ?? NONE);
-    if (info && !agent) setAgent(info.agents[0]?.id ?? "");
-  }, [info]);
 
-  if (!info) return <div class="sess-page">読み込み中…</div>;
-  const recordOnly = repo === NONE;
-  const ready = !busy && !!repo && (recordOnly ? !!title.trim() : !!agent);
+  const ready = !busy && !!title.trim();
   const create = async () => {
     setBusy(true);
     setError(null);
     try {
-      if (recordOnly) {
-        if (await startWork(title.trim(), related || null)) onRecorded();
-        else setError("作業記録を始められませんでした");
-        return;
-      }
-      const r = await sessionApi.create({ repo, agent, title: title.trim(), related: related || null, prompt });
-      const c = r.children.find((x) => x.id === r.created);
-      if (c) onCreated(c);
+      if (await startWork(title.trim(), related || null)) onRecorded();
+      else setError("作業記録を始められませんでした");
     } catch (e) {
-      setError(`作れませんでした（${(e as Error).message}）`);
+      setError(`始められませんでした（${(e as Error).message}）`);
     } finally {
       setBusy(false);
     }
@@ -66,30 +49,6 @@ export function NewSession({ info, onCreated, onRecorded, title: initialTitle, r
           />
         </label>
         <label class="sess-field">
-          <span>リポジトリ</span>
-          <select value={repo} onChange={(e) => setRepo(e.currentTarget.value)}>
-            {info.repos.map((r) => (
-              <option key={r.id} value={r.id} disabled={!r.exists}>
-                {r.name}
-                {r.exists ? "" : "（フォルダーがない）"}
-              </option>
-            ))}
-            <option value={NONE}>なし（記録だけ）</option>
-          </select>
-        </label>
-        {!recordOnly && (
-          <div class="sess-field">
-            <span>AI</span>
-            <div class="seg">
-              {info.agents.map((a) => (
-                <button key={a.id} class={`seg-btn${agent === a.id ? " on" : ""}`} onClick={() => setAgent(a.id)}>
-                  {a.name}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-        <label class="sess-field">
           <span>関連</span>
           <select value={related} onChange={(e) => setRelated(e.currentTarget.value)}>
             <option value="">なし</option>
@@ -100,15 +59,9 @@ export function NewSession({ info, onCreated, onRecorded, title: initialTitle, r
             ))}
           </select>
         </label>
-        {!recordOnly && (
-          <label class="sess-field top">
-            <span>指示</span>
-            <textarea rows={4} value={prompt} onInput={(e) => setPrompt(e.currentTarget.value)} />
-          </label>
-        )}
         <div class="sess-actions">
           <button class="btn pri" disabled={!ready} onClick={create}>
-            {recordOnly ? "記録を始める" : "作って始める"}
+            記録を始める
           </button>
           {error && <span class="warn">{error}</span>}
         </div>

@@ -13,7 +13,7 @@ import { StatusBar } from "./components/StatusBar";
 import { TERM_FOCUS, TerminalPanel } from "./components/TerminalPanel";
 import { ChildHome, NewSession, RepoExplorer, RepoView } from "./components/Sessions";
 import { RepoGitPanel, useRepoChanges } from "./components/RepoPanels";
-import { refreshSessions, setSessions, useSessions } from "./sessions";
+import { setSessions, useSessions } from "./sessions";
 import { AiPanel } from "./components/AiPanel";
 import { SidePane } from "./components/SidePane";
 import { STATE_LABEL, useAi } from "./ai";
@@ -352,10 +352,6 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const created = (c: Child) => {
-    refreshSessions();
-    begin(c);
-  };
   /** 「この作業を閉じる」：子の AI に報告を書かせて親に渡す（作業記録は child-finish の通知で終える） */
   const finishChild = (c: Child, outcome: "done" | "paused") =>
     sessionApi.finish(c.id, outcome)
@@ -503,7 +499,7 @@ export function App() {
           )}
           {cur === NEW ? (
             <main class="main">
-              <NewSession key={newFrom?.at ?? 0} info={sessions} onCreated={created} onRecorded={() => switchTo(WIKI)} title={newFrom?.title} related={newFrom?.related} />
+              <NewSession key={newFrom?.at ?? 0} onRecorded={() => switchTo(WIKI)} title={newFrom?.title} related={newFrom?.related} />
             </main>
           ) : (
             <EditorSplit left={editorGroup(0)} right={split ? editorGroup(1) : undefined} ratio={view.splitRatio ?? 50}

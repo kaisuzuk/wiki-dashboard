@@ -12,6 +12,7 @@ import os
 import shlex
 import sys
 import time
+import types
 import uuid
 from pathlib import Path
 from typing import Any
@@ -158,17 +159,27 @@ AI_CLI = Path(__file__).with_name("ai_cli.py")
 
 
 def parent_prompt(port: int, sessions) -> str:
-    """親（Wiki）の Claude Code に足すシステムプロンプト：子セッションの作り方と報告の受け方。"""
+    """親（Wiki）の Claude Code に足すシステムプロンプト：作業の記録の始め方と報告の受け方。"""
     cli = f"{shlex.quote(sys.executable)} {shlex.quote(str(AI_CLI))} {port}"
-    repos = "、".join(f"{r.id}（{r.name}）" for r in sessions.repos.values()) or "まだ設定されていない"
     return (
         "あなたは Wiki ダッシュボードの親セッションで、作業フォルダーは Wiki。"
-        "リポジトリでの作業を頼まれたら、自分では作業せず子セッションを作って任せる。"
-        f"子セッションは `{cli} new --repo <id> --title <作業名> [--related <Wiki のタスクのパス>] [--prompt <最初の指示>] [--agent claude|copilot]` で作る"
-        "（画面がその作業のタブに切り替わり、作業記録が始まり、子の AI が引き継ぎの内容で作業を始める）。"
-        f"作業先のリポジトリ: {repos}（`{cli} repos` でも確かめられる）。"
-        "子の作業が終わると報告が届くので、その内容を Wiki（今日の Daily の作業ログと関連タスク）に反映する。"
+        "リポジトリでの作業はダッシュボードの外（VSCode の Claude や Copilot など）で行う。"
+        f"作業を始めると言われたら `{cli} start --title <作業名> [--related <Wiki のタスクのパス>]` で今日の Daily に記録を始める。"
+        "外の作業が終わると報告が届くので、その内容を Wiki（今日の Daily の作業ログと関連タスク）に反映する。"
     )
+
+
+REPORT_MAX = 50_000  # ai_cli.py done で受け取る報告の上限（文字）
+
+
+def report_message(what: str, title: str, done: bool, report: str | None, related: str | None) -> str:
+    """作業の報告を親（Wiki）の Claude に渡すときの依頼文。Daily の書き方は Wiki の Skill「work-session」に任せる。"""
+    block = title if done else f"{title}（中断）"
+    return (f"{what}が{'完了' if done else '中断'}しました。"
+            + (f"報告：\n\n{report.strip()}\n\nこの報告をもとに、" if report else "報告はありません。作業の内容が分かる範囲で、")
+            + f"今日の Daily（{daily_path(dt.date.today())}）の作業ログの「{block}」の時間ブロックの「進捗」と「残課題」を、Wiki の Skill「work-session」の「終了」に従って書いてください。"
+            + (f"関連するタスク {related} の{'状態を done にし、' if done else ''}メモに結果を1〜2行で足してください。" if related else "")
+            + "書いたら、何をしたかを短く教えてください。")
 
 
 REPO_EXCLUDES = (".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".next", ".cache")
@@ -265,19 +276,30 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
                 continue
         return False
 
-    def record_start(child) -> None:
-        """子セッションの作業記録を始める（記録中の作業は同じ時刻で終える）"""
+    def record_start(child) -> bool:
+        """作業記録を始める（記録中の作業は同じ時刻で終える）。child は title と related（Wiki のパス）を持つもの"""
         now = dt.datetime.now().strftime("%H:%M")
         rel = daily_path(dt.date.today())
         link = worklog.related_link(rel, child.related) if child.related else None
         if not change_today(lambda t: worklog.start_entry(t, now, child.title, link)):
             log.warning("作業記録を始められない: %s", child.title)
+            return False
+        return True
 
-    def record_stop(child, pause: bool) -> None:
-        """子セッションの作業が記録中なら終える（中断なら作業名に「（中断）」）"""
+    def record_stop(child, pause: bool) -> bool:
+        """その作業が記録中なら終える（中断なら作業名に「（中断）」）。記録中でなかったら False"""
         now = dt.datetime.now().strftime("%H:%M")
-        if not change_today(lambda t: worklog.stop_entry(t, now, pause, child.title)):
+        stopped = False
+
+        def change(t: str) -> str:
+            nonlocal stopped
+            new = worklog.stop_entry(t, now, pause, child.title)
+            stopped = new != t
+            return new
+
+        if not change_today(change):
             log.warning("作業記録を終えられない: %s", child.title)
+        return stopped
 
     async def on_outlook_events(events: list[Event]) -> None:
         await asyncio.to_thread(write_today_plan, events)
@@ -753,17 +775,54 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         sessions.remove(cid)
         done = child.outcome == "done"
         repo = sessions.repos.get(child.repo)
-        block = child.title if done else f"{child.title}（中断）"
-        msg = (f"子セッションの作業「{child.title}」（リポジトリ {repo.name if repo else child.repo}）が{'完了' if done else '中断'}しました。"
-               + (f"子の報告：\n\n{report.read_text(encoding='utf-8', errors='replace').strip()}\n\nこの報告をもとに、" if has_report
-                  else "報告は書かれませんでした。作業の内容が分かる範囲で、")
-               + f"今日の Daily（{daily_path(dt.date.today())}）の作業ログの「{block}」の時間ブロックの「進捗」と「残課題」を、Wiki の Skill「work-session」の「終了」に従って書いてください。"
-               + (f"関連するタスク {child.related} の{'状態を done にし、' if done else ''}メモに結果を1〜2行で足してください。" if child.related else "")
-               + "書いたら、何をしたかを短く教えてください。")
+        msg = report_message(f"子セッションの作業「{child.title}」（リポジトリ {repo.name if repo else child.repo}）", child.title, done,
+                             report.read_text(encoding="utf-8", errors="replace") if has_report else None, child.related)
         delivered = await to_parent(msg)
         broker.publish({"type": "sessions"})
         broker.publish({"type": "child-done", "id": cid, "title": child.title, "outcome": child.outcome,
                         "report": has_report, "delivered": delivered})
+
+    async def work_start(request: Request) -> Response:
+        """ダッシュボードの外の作業の記録を始める（ai_cli.py start）。{title, related?}"""
+        try:
+            body = orjson.loads(await request.body() or b"{}")
+        except orjson.JSONDecodeError:
+            return err(400, "bad_body")
+        title = " ".join(str(body.get("title") or "").split())
+        if not title:
+            return err(400, "empty_title")
+        related = body.get("related")
+        if related is not None and (not isinstance(related, str) or not store.is_visible(related)):
+            return err(400, "bad_related")
+        work = types.SimpleNamespace(title=title, related=related)
+        if not await asyncio.to_thread(record_start, work):
+            return err(409, "conflict")
+        return JSON({"title": title, "daily": daily_path(dt.date.today())})
+
+    async def work_done(request: Request) -> Response:
+        """ダッシュボードの外の作業を終え（ai_cli.py done）、報告を親の Claude に渡す。{title, report?, outcome, related?}"""
+        try:
+            body = orjson.loads(await request.body() or b"{}")
+        except orjson.JSONDecodeError:
+            return err(400, "bad_body")
+        title = " ".join(str(body.get("title") or "").split())
+        if not title:
+            return err(400, "empty_title")
+        report = body.get("report")
+        if report is not None and (not isinstance(report, str) or len(report) > REPORT_MAX):
+            return err(400, "bad_report")
+        related = body.get("related")
+        if related is not None and (not isinstance(related, str) or not store.is_visible(related)):
+            related = None
+        done = body.get("outcome") != "paused"
+        work = types.SimpleNamespace(title=title, related=related)
+        stopped = await asyncio.to_thread(record_stop, work, not done)
+        msg = report_message(f"作業「{title}」", title, done, report if report and report.strip() else None, related)
+        delivered = await to_parent(msg)
+        # 画面は子セッションの完了と同じに扱う（Wiki に戻り、親のターミナルを開いて知らせる）
+        broker.publish({"type": "child-done", "id": "", "title": title, "outcome": "done" if done else "paused",
+                        "report": bool(report and report.strip()), "delivered": delivered})
+        return JSON({"stopped": stopped, "delivered": delivered})
 
     async def session_finish(request: Request) -> Response:
         """この作業を閉じる：outcome = done（完了）/ paused（中断）。AI に報告を書かせ、書けたら親に渡す。"""
@@ -1197,6 +1256,8 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         Route("/api/git/source", git_source, methods=["GET"]),
         Route("/api/claude/hook", claude_hook, methods=["POST"]),
         Route("/api/review/approve", review_approve, methods=["POST"]),
+        Route("/api/work/start", work_start, methods=["POST"]),
+        Route("/api/work/done", work_done, methods=["POST"]),
         Route("/api/sessions", session_list, methods=["GET"]),
         Route("/api/sessions", session_create, methods=["POST"]),
         Route("/api/sessions/{id}", session_delete, methods=["DELETE"]),
