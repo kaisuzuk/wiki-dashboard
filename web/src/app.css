@@ -400,6 +400,9 @@ body.resizing-x iframe, body.resizing-x .xterm { pointer-events: none; }
 .term-body { flex: 1; min-height: 0; position: relative; }
 .term-view { position: absolute; inset: 0; }
 .term-xterm { position: absolute; inset: 6px 4px 4px 10px; }
+.term-xterm-host { position: absolute; inset: 0; }
+.term-panel.in-editor { position: absolute; inset: 0; border-top: none; min-height: 0; }
+.term-btn.icon { display: inline-flex; align-items: center; padding: 3px 6px; }
 .term-note { position: absolute; inset: 0; padding: 16px 20px; color: #e4e9f2; background: #0f1a30; font-size: 13px; overflow: auto; }
 .term-note p { margin: 0 0 8px; }
 .term-note code, .term-note pre { font-family: "Cascadia Mono", Menlo, Consolas, monospace; }

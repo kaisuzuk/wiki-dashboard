@@ -94,6 +94,7 @@ Wiki ダッシュボードの開発リポジトリ。
 - タブは開いたときに初めて起動する。終了したら「起動する」、動作中は「起動し直す」（2回押す）。コマンドが見つからなければ、設定ファイルの書き方をその場に出す。
 - API：`GET /api/terminals`（一覧と状態）、WebSocket `/api/terminals/{id}?cols=&rows=`。出力はバイナリ、状態は JSON（`{"t":"state",...}`）。画面からは `in`（入力）・`resize`・`start`・`restart` だけを受け付ける。Origin と Host を確かめる。
 - パネルの高さは上の縁をドラッグで変え、タブを切り替えても変わらない。
+- ターミナルは VSCode と同じ形でエディタのタブに移して大きく使える。パネルの見出しの右の印で「ターミナル」タブとして選んでいる側のグループに開き（左右の分割やドラッグでの移動もほかのタブと同じ）、タブの見出しの右の印かタブを閉じるとパネルに戻す。タブにあるあいだは、上部の「ターミナル」・Ctrl+` はそのタブを出す。xterm と接続はターミナルごとに1つ持ち続け、パネルとタブのあいだで付け替えるので、移してもつなぎ直さない（`TerminalPanel.tsx` の `sessions`）。
 - ターミナルに出たファイルのパス（作業フォルダーからの相対パス・絶対パス、`path:行番号`、`path#見出し`）は、Wiki の中にあるファイルだけ下線を付け、押すとノートを開いてその行・見出しへ移る。`http(s)://` の URL は別タブで開く（`web/src/termLinks.ts`。Wiki のファイルの一覧は `GET /api/files`、Wiki と作業フォルダーの場所は `GET /api/terminals` の `wiki`・`cwd`）。
 
 ### Git と比較（`server/wikidash/wiki/git.py`・`server/wikidash/indexes.py`・`web/src/components/GitPanel.tsx`・`DiffView.tsx`）
