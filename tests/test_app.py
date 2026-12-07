@@ -101,3 +101,17 @@ def test_home_files(client):
     assert "1_daily/2026-W49/2026-12-04.md" in files
     assert "1_daily/2026-W49/2026-12-03.md" not in files
     assert not any(p.startswith(("99_secrets", "5_notes", "1_daily/Weekly")) for p in files)
+
+
+def test_app_files(wiki, tmp_path):
+    static = tmp_path / "static"
+    static.mkdir()
+    (static / "manifest.webmanifest").write_text('{"name": "Wiki"}')
+    (static / "icon-192.png").write_bytes(b"\x89PNG")
+    cfg = Config(wiki_root=wiki, port=8765, mirror=MirrorConfig(target=tmp_path / "od"), static_dir=static)
+    with TestClient(create_app(cfg, state_dir=tmp_path / "state"), base_url="http://localhost:8765") as c:
+        r = c.get("/manifest.webmanifest")
+        assert r.status_code == 200 and r.headers["content-type"].startswith("application/manifest+json")
+        assert c.get("/icon-192.png").headers["content-type"] == "image/png"
+        assert c.get("/icon-512.png").status_code == 404
+        assert c.get("/index.html").status_code == 404

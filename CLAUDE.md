@@ -132,6 +132,7 @@ Wiki ダッシュボードの開発リポジトリ。
 - 画面：TypeScript ＋ Vite ＋ Preact。Markdown は markdown-it（生の HTML は表示しない）、編集は CodeMirror 6。シンタックスハイライトは `@codemirror/language-data` と `@lezer/highlight`。
 - 画面のビルド結果 `web/static/` はコミットする。会社PCでは npm を使わない。
 - 外部 CDN は使わない（CSP で自サーバーの資源だけを許可している）。
+- Edge・Chrome の「アプリとしてインストール」で専用のウィンドウ（アドレスバー・ブックマークなし）で開ける。マニフェストとアイコンは `web/public/`（ビルドで `web/static/` の直下に出て、サーバーは `app.py` の `APP_FILES` だけを配る）。アプリのウィンドウではブラウザが Ctrl+W・Ctrl+Tab などを取らず、ページに届く。
 
 ## よく使うコマンド
 
