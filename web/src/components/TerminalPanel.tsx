@@ -6,6 +6,9 @@ import "@xterm/xterm/css/xterm.css";
 import { termApi, type TermState } from "../api";
 import { searchApi, reveal, revealHeading } from "../search";
 import { cellText, findLinks, wikiPath, type TermLink } from "../termLinks";
+import { chordPending, isMac, tabAction } from "../tabKeys";
+
+const MAC = isMac();
 
 /** 見えているターミナルに入力を移す合図 */
 export const TERM_FOCUS = "wikidash:term-focus";
@@ -207,7 +210,8 @@ function createSession(id: string, host: HTMLElement, where: Session["where"]): 
       term.loadAddon(gl);
     })
     .catch(() => undefined); // WebGL が使えなければ標準の描画のまま
-  term.attachCustomKeyEventHandler((e) => !(e.ctrlKey && e.key === "`")); // パネルの開閉に使う
+  // Ctrl+` はパネルの開閉、タブの操作のキー（tabKeys.ts）は画面で使うので、シェルに送らない
+  term.attachCustomKeyEventHandler((e) => !(e.ctrlKey && e.key === "`") && !tabAction(e, MAC, chordPending(), true));
 
   let ws: WebSocket | null = null;
   let retry = 0;

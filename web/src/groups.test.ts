@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { close, closeEverywhere, focusGroup, focusedActive, isSplit, migrate, move, open, replaceOrOpen, splitActive, type Groups } from "./groups";
+import { close, closeAll, closeEverywhere, cycle, nth, shift, toSide, focusGroup, focusedActive, isSplit, migrate, move, open, replaceOrOpen, splitActive, type Groups } from "./groups";
 
 const H = "home";
 const base = (): Groups => ({ tabs: ["a.md", "b.md"], active: "b.md" });
@@ -85,5 +85,40 @@ describe("エディターグループ（左右の分割）", () => {
     const v = migrate({ tabs: ["a.md", "b.md"], active: "a.md", secondary: "b.md" } as Groups & { secondary?: string });
     expect(v).toMatchObject({ tabs: ["a.md"], tabs2: ["b.md"], active2: "b.md" });
     expect("secondary" in v).toBe(false);
+  });
+});
+
+describe("タブの操作（キー）", () => {
+  const v = (): Groups => ({ tabs: ["a.md", "b.md", "c.md"], active: "b.md" });
+  it("隣のタブへ。左のグループはホームも並びに入り、端から反対の端へ回る", () => {
+    expect(cycle(v(), 1, H).active).toBe("c.md");
+    expect(cycle({ ...v(), active: "c.md" }, 1, H).active).toBe(H);
+    expect(cycle({ ...v(), active: H }, -1, H).active).toBe("c.md");
+  });
+  it("N 番目（1 はホーム）、越えたら最後", () => {
+    expect(nth(v(), 1, H).active).toBe(H);
+    expect(nth(v(), 3, H).active).toBe("b.md");
+    expect(nth(v(), 99, H).active).toBe("c.md");
+  });
+  it("タブを左右にずらす", () => {
+    expect(shift(v(), 1, H).tabs).toEqual(["a.md", "c.md", "b.md"]);
+    expect(shift({ ...v(), active: "a.md" }, -1, H).tabs).toEqual(["a.md", "b.md", "c.md"]);
+  });
+  it("隣のグループへ移す（右がなければ分割）", () => {
+    const r = toSide(v(), 1, H);
+    expect(r.tabs).toEqual(["a.md", "c.md"]);
+    expect(r.tabs2).toEqual(["b.md"]);
+    const l = toSide(r, -1, H);
+    expect(isSplit(l)).toBe(false);
+    expect(l.tabs).toEqual(["a.md", "c.md", "b.md"]);
+    expect(toSide({ ...v(), active: H }, 1, H).tabs2).toBeUndefined();
+  });
+  it("すべて閉じる", () => {
+    expect(closeAll(v(), H)).toMatchObject({ tabs: [], active: H });
+    const s = splitActive(v(), H);
+    expect(isSplit(closeAll(s, H))).toBe(false);
+    expect(closeAll(s, H).tabs).toEqual(["a.md", "b.md", "c.md"]);
+    const left = closeAll(focusGroup(s, 0), H);
+    expect(left).toMatchObject({ tabs: ["b.md"], active: "b.md" });
   });
 });

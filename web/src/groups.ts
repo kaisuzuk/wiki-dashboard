@@ -131,3 +131,53 @@ export function migrate<V extends Groups & { secondary?: string }>(v: V): V {
   if (!secondary) return rest as V;
   return { ...rest, tabs: v.tabs.filter((t) => t !== secondary), tabs2: [secondary], active2: secondary, focus: 0 } as V;
 }
+
+/** グループのタブの並び（左は決まったタブが先頭） */
+export const orderOf = (v: Groups, g: Group, home: string) => (g === 0 ? [home, ...v.tabs.filter((t) => t !== home)] : tabsOf(v, g));
+
+/** 選んでいるグループで、隣のタブ（dir：1 で右、-1 で左。端からは反対の端へ） */
+export function cycle<V extends Groups>(v: V, dir: 1 | -1, home: string): V {
+  const g = focusOf(v);
+  const list = orderOf(v, g, home);
+  if (list.length < 2) return v;
+  const i = list.indexOf(activeOf(v, g));
+  return show(v, g, list[(i + dir + list.length) % list.length], home);
+}
+
+/** 選んでいるグループの n 番目（1 から）のタブ。範囲を越えたら最後のタブ */
+export function nth<V extends Groups>(v: V, n: number, home: string): V {
+  const g = focusOf(v);
+  const list = orderOf(v, g, home);
+  if (!list.length) return v;
+  return show(v, g, list[Math.min(n, list.length) - 1], home);
+}
+
+/** 今のタブを同じグループの中で左右に1つずらす（決まったタブより左へは動かさない） */
+export function shift<V extends Groups>(v: V, dir: 1 | -1, home: string): V {
+  const g = focusOf(v);
+  const id = activeOf(v, g);
+  const tabs = tabsOf(v, g);
+  const i = tabs.indexOf(id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= tabs.length) return v;
+  const next = [...tabs];
+  [next[i], next[j]] = [next[j], next[i]];
+  return put(v, g, next, id);
+}
+
+/** 今のタブを右（dir 1）か左（-1）のグループへ移す。右がなければ分割する */
+export function toSide<V extends Groups>(v: V, dir: 1 | -1, home: string): V {
+  const g = focusOf(v);
+  const to: Group = dir === 1 ? 1 : 0;
+  const id = activeOf(v, g);
+  if (g === to || !id || (g === 0 && id === home)) return v;
+  return move(v, id, g, to, home);
+}
+
+/** 選んでいるグループのタブをすべて閉じる（右なら分割を解き、分割中の左なら右のタブを左に移す） */
+export function closeAll<V extends Groups>(v: V, home: string): V {
+  const { tabs2, active2, ...rest } = v;
+  if (!isSplit(v)) return { ...v, tabs: [], active: home };
+  if (focusOf(v) === 1) return { ...rest, focus: 0 } as V;
+  return { ...rest, tabs: tabs2!, active: active2!, focus: 0 } as V;
+}

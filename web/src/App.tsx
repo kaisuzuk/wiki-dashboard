@@ -25,12 +25,14 @@ import { SearchPanel } from "./components/SearchPanel";
 import { recent } from "./search";
 import { OPEN_PARENT, TWEET_FOCUS } from "./tweets";
 import type { Group, Groups } from "./groups";
+import { chord, chordPending, isMac, tabAction, type TabAction } from "./tabKeys";
 
 const HOME = "home";
 const WIKI = "wiki"; // 親セッション（Wiki）
 const STORE_KEY = "wikidash.layout";
 /** エディタのタブに移したターミナル */
 const TERMINAL = "terminal:";
+const MAC = isMac();
 
 /** セッションごとの画面の状態（左右のエディターグループとそのタブ、左サイドバー、ターミナルのタブ） */
 type View = Groups & {
@@ -279,6 +281,62 @@ export function App() {
     });
   const termTabGroup = termGroup(view);
 
+  // タブの操作のキー（VS Code と同じ。tabKeys.ts）
+  /** 閉じたタブ（Ctrl/⌘+Shift+T で開き直す。新しいものが最後） */
+  const closedRef = useRef<string[]>([]);
+  /** 最近表示した順のタブ（Ctrl+Tab）と、Ctrl を押したまま順にたどっている途中の並び */
+  const mruRef = useRef<string[]>([]);
+  const recentWalk = useRef<{ list: string[]; i: number } | null>(null);
+  useEffect(() => {
+    if (!shown || recentWalk.current) return;
+    mruRef.current = [shown, ...mruRef.current.filter((t) => t !== shown)].slice(0, 50);
+  }, [shown]);
+  const remember = (t: string) => {
+    if (t === HOME || t === TERMINAL) return;
+    closedRef.current = [...closedRef.current.filter((x) => x !== t), t].slice(-30);
+  };
+  const focusEditor = (g: Group) =>
+    setTimeout(() => document.querySelector<HTMLElement>(`.editor-group[data-group="${g}"] .cm-content`)?.focus(), 30);
+  const runTab = (a: TabAction) => {
+    const v = keyState.current.view;
+    const g = groups.focusOf(v);
+    const active = groups.activeOf(v, g);
+    let next: View = v;
+    if (a.t === "close") {
+      if (!active || (g === 0 && active === HOME)) return;
+      remember(active);
+      next = groups.close(v, g, active, HOME);
+    } else if (a.t === "closeAll") {
+      groups.tabsOf(v, g).forEach(remember);
+      next = groups.closeAll(v, HOME);
+    } else if (a.t === "reopen") {
+      const open = new Set([...v.tabs, ...(v.tabs2 ?? [])]);
+      let id: string | undefined;
+      while ((id = closedRef.current.pop()) && open.has(id));
+      if (!id) return;
+      next = groups.open(v, id, HOME);
+    } else if (a.t === "cycle") next = groups.cycle(v, a.dir, HOME);
+    else if (a.t === "nth") next = groups.nth(v, a.n, HOME);
+    else if (a.t === "shift") next = groups.shift(v, a.dir, HOME);
+    else if (a.t === "side") next = groups.toSide(v, a.dir, HOME);
+    else if (a.t === "recent") {
+      if (!recentWalk.current) {
+        const order = groups.orderOf(v, g, HOME);
+        const list = [...mruRef.current.filter((t) => order.includes(t)), ...order.filter((t) => !mruRef.current.includes(t))];
+        recentWalk.current = { list, i: Math.max(0, list.indexOf(active)) };
+      }
+      const w = recentWalk.current;
+      if (w.list.length < 2) return;
+      w.i = (w.i + a.dir + w.list.length) % w.list.length;
+      next = groups.show(v, g, w.list[w.i], HOME);
+    }
+    if (next === v) return;
+    updateView(curRef.current, () => next);
+    focusEditor(groups.focusOf(next));
+  };
+  const runTabRef = useRef(runTab);
+  runTabRef.current = runTab;
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.key === "`") {
@@ -286,8 +344,18 @@ export function App() {
         toggleTerm();
         return;
       }
+      const inTerm = !!(e.target as Element | null)?.closest?.(".term-panel, .xterm");
+      const pending = chordPending();
+      const act = tabAction(e, MAC, pending, inTerm);
+      if (pending && !["Control", "Meta", "Shift", "Alt"].includes(e.key)) chord.at = 0;
+      if (act) {
+        e.preventDefault();
+        if (act.t === "chord") chord.at = Date.now();
+        else runTabRef.current(act);
+        return;
+      }
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
-      if ((e.target as Element | null)?.closest?.(".term-panel, .xterm")) return;
+      if (inTerm) return;
       const id = curRef.current;
       const key = e.key.toLowerCase();
       // 検索：Ctrl/⌘+Shift+F で全文検索、Ctrl/⌘+P でファイル名で開く、Ctrl/⌘+F・H でファイル内の検索（ノートを開いているときだけ）
@@ -326,11 +394,22 @@ export function App() {
       } else if (g !== null) {
         e.preventDefault();
         updateView(id, (v) => groups.focusGroup(v, g));
-        setTimeout(() => document.querySelector<HTMLElement>(`.editor-group[data-group="${g}"] .cm-content`)?.focus(), 30);
+        focusEditor(g);
       }
     };
+    // Ctrl を離したら Ctrl+Tab でたどった先を最近表示したタブにする
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key !== "Control" || !recentWalk.current) return;
+      const { list, i } = recentWalk.current;
+      recentWalk.current = null;
+      mruRef.current = [list[i], ...mruRef.current.filter((t) => t !== list[i])];
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKeyUp);
+    };
   }, []);
 
   const tabLabel = (t: string) => {
@@ -369,7 +448,10 @@ export function App() {
       find={find?.group === g ? find : null}
       onFindClose={() => setFindBar(null)}
       onShow={(t) => setCurrentView((v) => groups.show(v, g, t, homeTab))}
-      onClose={(t) => setCurrentView((v) => groups.close(v, g, t, homeTab))}
+      onClose={(t) => {
+        remember(t);
+        setCurrentView((v) => groups.close(v, g, t, homeTab));
+      }}
       onFocus={() => focus !== g && setCurrentView((v) => groups.focusGroup(v, g))}
       onSplit={() => setCurrentView((v) => (groups.activeOf(v, g) === TERMINAL ? v : groups.splitActive(groups.focusGroup(v, g), homeTab)))}
       onDropTabs={(d, index) => {
