@@ -116,6 +116,7 @@ def daily_path(day: dt.date) -> str:
 
 
 SAVE_MERGE = 300  # 画面からの保存（自動保存）は、同じファイルの続けての保存をこの秒数のあいだ1件にまとめる
+APP_FILES = ("manifest.webmanifest", "icon-192.png", "icon-512.png")  # アプリとして入れるためのファイル（web/public）
 LOG_SCAN = 2000  # 保存履歴・Claude の編集の記録を id で探す範囲
 
 
@@ -953,6 +954,15 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
                             media_type="text/plain; charset=utf-8")
         return FileResponse(page, headers={"cache-control": "no-cache"})
 
+    async def app_file(request: Request) -> Response:
+        """アプリとして入れるためのマニフェストとアイコン（web/public から web/static の直下に出る）。"""
+        name = request.url.path.lstrip("/")
+        page = config.static_dir / name
+        if not page.is_file():
+            return Response(status_code=404)
+        media = "application/manifest+json" if name.endswith(".webmanifest") else "image/png"
+        return FileResponse(page, media_type=media, headers={"cache-control": "no-cache"})
+
     @contextlib.asynccontextmanager
     async def lifespan(_app):
         stop = asyncio.Event()
@@ -1015,6 +1025,7 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         Route("/api/review/revert", review_revert, methods=["POST"]),
         WebSocketRoute("/api/terminals/{id}", term_ws),
         Route("/", index),
+        *(Route(f"/{name}", app_file) for name in APP_FILES),
     ]
     if (config.static_dir / "assets").is_dir():
         routes.append(Mount("/assets", StaticFiles(directory=config.static_dir / "assets")))
