@@ -19,6 +19,7 @@ Wiki ダッシュボードの開発リポジトリ。
   - `docs/implementation-plan.md`：実装計画（マイルストーン M0〜M7 と STEP 1〜4 の進め方）
   - `docs/migration-check.md`：会社PCでの確認と乗り換えの手順（M7）
   - `docs/step1-feedback.md`：STEP 1 の改善点（確認中に出たものをためて、STEP 1 の最後にまとめて直す）
+  - `docs/company-pc-survey.md`：会社PC（Windows・WSL・M365）でしか確かめられない事項の調査依頼と結果
   - `docs/outside-work.md`：ダッシュボードの外（VSCode など）で行う作業の記録と報告（`ai_cli.py` の `start`・`done`）
 
 ### Wiki のデータ形式（今の Wiki をそのまま読み書きする）
