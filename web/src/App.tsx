@@ -189,6 +189,13 @@ export function App() {
       return { ...l, current: WIKI, views: { ...l.views, [WIKI]: groups.open(v, path, HOME) } };
     });
 
+  /** 右のグループに開く（ホームを左に残したまま見る。棚卸から開くとき） */
+  const openBeside = (path: string) =>
+    setLayout((l) => {
+      const v = l.views[WIKI] ?? emptyView(WIKI);
+      return { ...l, current: WIKI, views: { ...l.views, [WIKI]: groups.show(v, 1, path, HOME) } };
+    });
+
   const openDiff = (spec: DiffSpec) => {
     const id = diffTab(spec);
     // 同じファイルの同じ種類の比較タブは1つにする（新しい方に置き換える）
@@ -321,7 +328,7 @@ export function App() {
   const groupBody = (g: Group) => {
     const id = groups.activeOf(view, g);
     const onOpen = openFile;
-    if (g === 0 && isWiki && id === HOME) return <Home onOpen={openFile} review={reviewCount} onReview={showReview} />;
+    if (g === 0 && isWiki && id === HOME) return <Home onOpen={openFile} onOpenBeside={openBeside} review={reviewCount} onReview={showReview} />;
     return id ? documentView(id, onOpen) : null;
   };
 

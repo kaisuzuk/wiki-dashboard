@@ -7,7 +7,7 @@ import { events } from "../events";
 import { addDays, DAYS, md, readItems, RULES, triage, type Entry, type HomeFile, type Line, type Triage } from "../home";
 import { ymd } from "../worklog";
 
-type Props = { onOpen: (path: string) => void; review?: number; onReview?: () => void };
+type Props = { onOpen: (path: string) => void; onOpenBeside?: (path: string) => void; review?: number; onReview?: () => void };
 
 const WATCH = /^(1_daily|2_projects|3_tasks|4_incidents|5_notes)\//;
 const WEEKDAY = "日月火水木金土";
@@ -16,7 +16,7 @@ const dow = (d: string) => {
   return WEEKDAY[new Date(y, m - 1, dd).getDay()];
 };
 
-export function Home({ onOpen, review = 0, onReview }: Props) {
+export function Home({ onOpen, onOpenBeside, review = 0, onReview }: Props) {
   const [files, setFiles] = useState<HomeFile[] | null>(null);
   const [lint, setLint] = useState<LintIssue[]>([]);
   const [error, setError] = useState(false);
@@ -45,7 +45,7 @@ export function Home({ onOpen, review = 0, onReview }: Props) {
   const t = useMemo(() => triage(items, today), [items, today]);
   const fixes = useMemo(() => inventory(items, today, lint), [items, today, lint]);
   const [, m, d] = today.split("-").map(Number);
-  const p = { t, today, loaded: !!files, onOpen, fixes };
+  const p = { t, today, loaded: !!files, onOpen, onOpenBeside: onOpenBeside ?? onOpen, fixes };
 
   return (
     <div class="home">
@@ -70,7 +70,7 @@ function summary(t: Triage): string {
   return `今日やるのは${n}件。${a ? `先に片づけるものが${a}件あります。` : "先に片づけるものはありません。"}`;
 }
 
-type ViewProps = { t: Triage; today: string; loaded: boolean; onOpen: (p: string) => void; fixes: FixGroup[] };
+type ViewProps = { t: Triage; today: string; loaded: boolean; onOpen: (p: string) => void; onOpenBeside: (p: string) => void; fixes: FixGroup[] };
 
 const RULE_OF = {
   attention: [RULES.due.rule.replace(/のうち.*$/, "のうち、期限を過ぎたもの"), RULES.check.rule, RULES.stalled.rule],
@@ -83,8 +83,12 @@ const RULE_OF = {
  * 1画面に収まるホーム。左に「今日やる」と「待っているもの・動いている案件」、右に「先に片づける」。
  * 列の高さから各まとまりに出せる行数を決め、入らない分は「ほか N件」にまとめる。押すとそのまとまりの枠の中だけで全部を見られる。
  */
-function Board({ t, today, loaded, onOpen, fixes }: ViewProps) {
-  const [sorting, setSorting] = useState(false);
+/** 棚卸を開いているか（ノートを開いてホームに戻っても棚卸のまま） */
+let sortingOpen = false;
+
+function Board({ t, today, loaded, onOpen, onOpenBeside, fixes }: ViewProps) {
+  const [sorting, setSortingState] = useState(sortingOpen);
+  const setSorting = (v: boolean) => setSortingState((sortingOpen = v));
   const nFix = new Set(fixes.flatMap((g) => g.fixes.map((f) => f.item.path))).size;
   const row = { onOpen };
   const lines = (ls: Line[]) => ls.map((l) => <Row key={l.item.path} line={l} {...row} />);
@@ -124,7 +128,7 @@ function Board({ t, today, loaded, onOpen, fixes }: ViewProps) {
         </div>
         <div class="board-col" ref={right}>
           {sorting ? (
-            <Inventory groups={fixes} today={today} onOpen={onOpen} onClose={() => setSorting(false)} />
+            <Inventory groups={fixes} today={today} onOpen={onOpenBeside} onClose={() => setSorting(false)} />
           ) : (
             <Block
               cls="attention"
