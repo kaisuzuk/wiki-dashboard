@@ -1,6 +1,6 @@
 """つぶやき：Daily の「## つぶやき」に書く1行メモ（F-25）。
 
-1件は `- HH:MM 内容`。Claude と整理したものは行末に ` → 行き先`（`[題名](相対パス)` か、残すだけなら `残す`）が付く。
+1件は `- HH:MM 内容`。複数行のときは2行目から2つ下げて続ける。Claude と整理したものは行末に ` → 行き先`（`[題名](相対パス)` か、残すだけなら `残す`）が付く。
 行き先のないものを未整理として数える。書き込みは画面（web/src/tweets.ts）が行い、サーバーは読んで返すだけにする。
 """
 
@@ -16,6 +16,7 @@ from .wiki.store import WikiStore, nfc
 HEADING = "## つぶやき"
 DAYS = 14  # 画面に出す日数
 ITEM = re.compile(r"^- (\d{1,2}:\d{2})\s+(.+?)\s*$")
+MORE = re.compile(r"^\s{2,}(\S.*?)\s*$")
 TO = re.compile(r"^(.*?)\s+→\s+(.+)$")
 LINK = re.compile(r"^\[([^\]]+)\]\(<?([^)>]+)>?\)$")
 DAILY_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})\.md$")
@@ -25,7 +26,11 @@ def parse(text: str, daily: str) -> list[dict]:
     """1つの Daily のつぶやき。行き先のリンクは Wiki からのパスにする。"""
     out: list[dict] = []
     section = False
-    for n, line in enumerate(text.split("\n")):
+    lines = text.split("\n")
+    n = 0
+    while n < len(lines):
+        line = lines[n]
+        n += 1
         if line.startswith("## "):
             section = line.strip() == HEADING
             continue
@@ -34,17 +39,22 @@ def parse(text: str, daily: str) -> list[dict]:
         m = ITEM.match(line)
         if not m:
             continue
-        body, to = m.group(2), None
-        t = TO.match(body)
+        start = n
+        body = [m.group(2)]
+        while n < len(lines) and (more := MORE.match(lines[n])):
+            body.append(more.group(1))
+            n += 1
+        to = None
+        t = TO.match(body[-1])
         if t:
-            body, dest = t.group(1), t.group(2).strip()
+            body[-1], dest = t.group(1), t.group(2).strip()
             link = LINK.match(dest)
             if link:
                 target = posixpath.normpath(posixpath.join(posixpath.dirname(daily), link.group(2).split("#")[0]))
                 to = {"title": link.group(1), "path": None if target.startswith("..") else nfc(target)}
             else:
                 to = {"title": dest, "path": None}
-        out.append({"time": m.group(1).zfill(5), "text": body, "to": to, "line": n + 1})
+        out.append({"time": m.group(1).zfill(5), "text": "\n".join(body), "to": to, "line": start, "end": n})
     return out
 
 
@@ -71,14 +81,14 @@ def collect(store: WikiStore, today: dt.date, days: int = DAYS) -> list[dict]:
 
 def sort_message(items: list[dict]) -> str:
     """親の Claude に、未整理のつぶやきを一緒に整理するよう頼む文。"""
-    lines = [f"- {i['date']} {i['time']} {i['text']}（{i['path']}:{i['line']}）" for i in items]
+    lines = [f"- {i['date']} {i['time']} {i['text'].replace(chr(10), chr(10) + '  ')}（{i['path']}:{i['line']}）" for i in items]
     return "\n".join([
-        "未整理のつぶやき（Daily の「## つぶやき」で行末に「 → 」がないもの）を、私と対話しながら1件ずつ整理してください。",
+        "次のつぶやき（Daily の「## つぶやき」の項目。2つ下げた行は前の項目の続き）を、私と対話しながら1件ずつ整理してください。",
         "",
         *lines,
         "",
         "進め方：",
         "- 1件ずつ、何にするかの案を出して私に聞く（既存のタスク・案件への追記、新しいタスク、予定、5_notes へのメモ、残すだけ）。似た既存のタスクや案件があれば先に挙げる。",
-        "- 決まったら Wiki の Skill（edit-notes など）の書き方で反映し、そのつぶやきの行末に ` → [行き先の題名](Daily からの相対パス)` を付ける。残すだけなら ` → 残す`。行の時刻と内容は変えない。",
+        "- 決まったら Wiki の Skill（edit-notes など）の書き方で反映し、そのつぶやきの最後の行の行末に ` → [行き先の題名](Daily からの相対パス)` を付ける。残すだけなら ` → 残す`。行の時刻と内容は変えない。",
         "- 「あとで」と言われたものは何も付けずに次へ進む。",
     ])

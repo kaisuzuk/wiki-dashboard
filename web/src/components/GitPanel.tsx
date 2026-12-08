@@ -180,6 +180,11 @@ export function GitPanel({ activePath, onDiff, view, onView: setView }: Props) {
                 extra={
                   <>
                     {lintMark(r.path)}
+                    {r.prompts.length > 1 && (
+                      <span class="g-times" title={r.prompts.join("\n")}>
+                        （{r.prompts.length}回）
+                      </span>
+                    )}
                     <span class="g-stat" title={r.prompts.join("\n")}>
                       <span class="add">＋{r.added}</span> <span class="del">−{r.removed}</span>
                     </span>

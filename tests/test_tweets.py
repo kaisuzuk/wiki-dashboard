@@ -68,3 +68,20 @@ def test_sort_message_names_unsorted_only(client, monkeypatch):
     # 親の Claude が起動できないときは渡せなかったと返す
     r = client.post("/api/tweets/sort", headers=W)
     assert r.status_code == 200 and r.json() == {"delivered": False, "count": 1}
+
+
+def test_multiline_item():
+    text = "## つぶやき\n\n- 10:00 一行目\n  二行目 → 残す\n- 10:05 次\n"
+    items = tweets.parse(text, "1_daily/a/2026-12-07.md")
+    assert items[0]["text"] == "一行目\n二行目" and items[0]["to"] == {"title": "残す", "path": None}
+    assert (items[0]["line"], items[0]["end"]) == (3, 4)
+    assert (items[1]["line"], items[1]["end"]) == (5, 5)
+
+
+def test_sort_chosen_keys(client):
+    items = client.get("/api/tweets").json()["items"]
+    keys = [f"{i['path']}:{i['line']}" for i in items[:2]]
+    r = client.post("/api/tweets/sort", headers=W, json={"keys": keys})
+    assert r.json() == {"delivered": False, "count": 2}
+    r = client.post("/api/tweets/sort", headers=W, json={"keys": []})
+    assert r.status_code == 400
