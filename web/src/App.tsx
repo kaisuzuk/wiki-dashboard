@@ -51,8 +51,19 @@ type View = Groups & {
   wide?: boolean;
 };
 
+/** ターミナルとノートの並べ方：左右・上下・1つ（どちらか一方を全体に出す） */
+type Arrange = "row" | "col" | "one";
+const ARRANGES: { id: Arrange; label: string; title: string }[] = [
+  { id: "row", label: "左右", title: "ターミナルとノートを左右に並べる" },
+  { id: "col", label: "上下", title: "ノートを上、ターミナルを下に並べる" },
+  { id: "one", label: "1つ", title: "ターミナルかノートの一方だけを出す" },
+];
+
 type Layout = {
   right: boolean;
+  arrange?: Arrange;
+  /** 上下に並べたときのノートの高さ（%） */
+  colRatio?: number;
   /** 右の「AI の作業」パネル */
   ai?: boolean;
   term?: boolean;
@@ -225,8 +236,11 @@ export function App() {
 
   const split = groups.isSplit(view);
   /** 右を全幅にしているか（比較タブは初めから全幅。ターミナルを出すと並べる） */
-  const wide = split && (view.wide ?? !!parseDiffTab(groups.activeOf(view, 1)));
+  const arrange: Arrange = layout.arrange ?? "row";
+  const wide = split && arrange === "row" && (view.wide ?? !!parseDiffTab(groups.activeOf(view, 1)));
   const focus: Group = groups.focusOf(view);
+  /** 全体に出すグループ（1つのときは選んでいる側、左右で広げたときは右） */
+  const only: Group | null = !split ? null : arrange === "one" ? focus : wide ? 1 : null;
   const shown = groups.focusedActive(view);
   const shownRight = groups.activeOf(view, 1) || (view.active === HOME ? HOME : "");
   const activeSpec = parseDiffTab(shown);
@@ -469,18 +483,28 @@ export function App() {
         setDrag(null);
         setCurrentView((v) => groups.move(v, d.id, d.from, how === "split" ? 1 : g, homeTab));
       }}
-      actions={(g === 1 || !split) && (<>
-        {g === 1 && (
+      actions={<>
+        {arrange === "one" && split && g === 0 && (
+          <button class="btn small" title="ノートに切り替える（Ctrl/⌘+2）" onClick={() => setCurrentView((v) => groups.focusGroup(v, 1))}>
+            {tabLabelOf(groups.activeOf(view, 1))} ›
+          </button>
+        )}
+        {arrange === "one" && split && g === 1 && (
+          <button class="btn small" title="ターミナルに切り替える（Ctrl/⌘+1）" onClick={toggleTerm}>
+            ‹ ターミナル
+          </button>
+        )}
+        {g === 1 && arrange === "row" && (
           <button class="btn small" aria-pressed={wide} title={wide ? "ターミナルと並べる" : "ターミナルを隠して広げる"}
             onClick={() => setCurrentView((v) => ({ ...v, wide: !wide }))}>
             {wide ? "並べる" : "広げる"}
           </button>
         )}
-        <button class="btn small" aria-pressed={groups.tabsOf(view, 1).includes(BROWSER_PANE) || view.tabs.includes(BROWSER_PANE)}
+        {(g === 1 || !split) && <button class="btn small" aria-pressed={groups.tabsOf(view, 1).includes(BROWSER_PANE) || view.tabs.includes(BROWSER_PANE)}
           onClick={() => setCurrentView((v) => (v.tabs.includes(BROWSER_PANE) ? groups.show(v, 0, BROWSER_PANE, homeTab) : groups.show(v, 1, BROWSER_PANE, homeTab)))}>
           ブラウザ
-        </button>
-      </>)}
+        </button>}
+      </>}
     >
       {groupBody(g)}
     </EditorGroup>
@@ -518,6 +542,13 @@ export function App() {
           </button>
         </nav>
         <span class="fill" />
+        <span class="arrange" role="group" aria-label="並べ方">
+          {ARRANGES.map((a) => (
+            <button key={a.id} class={`toggle${arrange === a.id ? " on" : ""}`} title={a.title} onClick={() => setLayout((l) => ({ ...l, arrange: a.id }))}>
+              {a.label}
+            </button>
+          ))}
+        </span>
         <button class={`toggle${shownRight === HOME ? " on" : ""}`} onClick={showHome} title={MAC ? "⌘+Shift+H" : "Ctrl+Shift+H"}>
           ホーム
         </button>
@@ -573,8 +604,13 @@ export function App() {
               </button>
             </div>
           )}
-          <EditorSplit left={editorGroup(0)} right={split ? editorGroup(1) : undefined} ratio={view.splitRatio ?? 50} wide={wide}
-            onRatio={(splitRatio) => setCurrentView((v) => ({ ...v, splitRatio }))} />
+          {arrange === "col" ? (
+            <EditorSplit dir="col" left={split ? editorGroup(1) : editorGroup(0)} right={split ? editorGroup(0) : undefined}
+              ratio={layout.colRatio ?? 55} onRatio={(colRatio) => setLayout((l) => ({ ...l, colRatio }))} />
+          ) : (
+            <EditorSplit left={editorGroup(0)} right={split ? editorGroup(1) : undefined} ratio={view.splitRatio ?? 50} only={only}
+              onRatio={(splitRatio) => setCurrentView((v) => ({ ...v, splitRatio }))} />
+          )}
         </div>
         <SidePane width={layout.rightW ?? 320} onWidth={(w) => setLayout((l) => ({ ...l, rightW: w }))}>
           <RightSidebar onOpen={openFile} onOpenAi={openAiSession} onHome={showHome} activePath={activeFile} />
