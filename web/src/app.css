@@ -214,10 +214,9 @@ body.resizing-x iframe, body.resizing-x .xterm { pointer-events: none; }
 .now-msg.warn { color: var(--warn); }
 .now-idle { flex: 1; border: 1.5px dashed #c9d1df; border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
 .now-idle-title { font-weight: 700; color: #4a5568; }
-.now-start { display: flex; gap: 4px; align-items: center; }
+.now-start { display: flex; gap: 4px; align-items: flex-start; }
 .now-start input { flex: 1 1 0; min-width: 0; font: inherit; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
 .now-start input:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
-.now-start select { flex: 0 1 8em; min-width: 0; font: inherit; font-size: 12px; padding: 3px 4px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
 .now .rec-form { gap: 4px; }
 .now .rec-form input:not([type]) { padding: 3px 8px; }
 .now .rec-back { margin-top: 0; padding: 4px 8px; border-width: 1px; border-color: #c9d4f0; border-radius: 6px; }
@@ -317,7 +316,6 @@ body.resizing-x iframe, body.resizing-x .xterm { pointer-events: none; }
 .draft-error { margin-right: auto; align-self: center; white-space: nowrap; font-size: 12px; color: var(--warn); font-weight: 700; }
 .draft-chip { flex: none; margin-left: auto; font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--sub); }
 .draft-chip.on { background: #e4f3ea; border-color: var(--ok); color: var(--ok); font-weight: 700; }
-.draft-select { font: inherit; font-size: 12px; padding: 3px 4px; border: 1px solid var(--line); border-radius: 5px; background: #fff; color: #2d3748; }
 .draft-btns { display: flex; justify-content: flex-end; gap: 6px; }
 .draft-btns .btn { white-space: nowrap; }
 .sched-foot { flex: none; border-top: 1px solid var(--line); padding: 6px 12px 8px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
@@ -780,3 +778,19 @@ body.resizing-x iframe, body.resizing-x .xterm { pointer-events: none; }
 .tw-in input:focus { outline: none; border-color: var(--accent); }
 .home-ai.tw-has { border-color: var(--accent); color: var(--accent); font-weight: 700; }
 .home-ai.tw-has:hover { background: var(--accent-soft); }
+/* 作業名の欄と関連の候補（RelatedInput） */
+.rp { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.rp input { width: 100%; }
+.rp-chip { align-self: flex-start; max-width: 100%; display: inline-flex; align-items: center; gap: 4px; background: var(--accent-soft); color: var(--accent); border-radius: 10px; padding: 0 4px 0 8px; font-size: 12px; line-height: 20px; white-space: nowrap; }
+.rp-chip-text { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.rp-chip button { color: var(--accent); padding: 0 4px; }
+.rp-pop { position: fixed; z-index: 70; max-height: 300px; overflow-y: auto; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(20, 33, 61, 0.18); padding: 2px 0; font-size: 13px; }
+.rp-sec { font-size: 11px; font-weight: 700; color: var(--sub); padding: 5px 10px 1px; }
+.rp-row { display: flex; gap: 6px; align-items: baseline; padding: 4px 10px; white-space: nowrap; cursor: pointer; }
+.rp-row.on { background: var(--accent-soft); }
+.rp-kind, .rp-note { flex: none; font-size: 11px; color: var(--sub); }
+.rp-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rp-title b { color: var(--accent); }
+.rp-free { border-top: 1px solid var(--line); }
+.draft-rel input { font: inherit; font-weight: 600; padding: 4px 2px; border: 0; border-bottom: 1.5px solid var(--line); background: transparent; outline: none; }
+.draft-rel input:focus { border-bottom-color: var(--accent); }

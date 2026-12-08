@@ -32,6 +32,7 @@ import {
 } from "../worklog";
 import { setPaused, useWorkState } from "../workState";
 import { asPaused, NowCard } from "./NowCard";
+import { RelatedInput } from "./RelatedInput";
 import { AiNotices } from "./AiNotices";
 import { Meetings, OutlookPanel, useOutlook } from "./OutlookPanel";
 import { same, Timeline, type Cursor, type Sel } from "./Timeline";
@@ -39,7 +40,6 @@ import { same, Timeline, type Cursor, type Sel } from "./Timeline";
 type Props = { onOpen: (path: string) => void; onOpenAi: (term: string) => void; activePath: string | null };
 /** あとから入れる1件（実績か予定） */
 export type Draft = { kind: "actual" | "plan"; start: string; end: string; title: string; meeting: boolean; related: string; progress: string };
-type Option = { path: string; label: string };
 /** コピーした1件（Ctrl+C）。関連はノートのパス */
 type Clip = { kind: "actual" | "plan"; start: number; len: number; title: string; meeting: boolean; related: string };
 /** 取り消せる変更（Ctrl+Z）：書く前の本文と、書いたあとの hash */
@@ -57,15 +57,6 @@ export const label = (p: string) => {
   return f.toLowerCase() === "readme.md" && parts.length > 1 ? parts[parts.length - 2] : f.replace(/\.md$/i, "");
 };
 
-/** 関連の選択肢：タスクと案件 */
-export async function loadOptions(): Promise<Option[]> {
-  const [tasks, projects] = await Promise.all([api.tree("3_tasks").catch(() => null), api.tree("2_projects").catch(() => null)]);
-  const out: Option[] = [];
-  for (const e of tasks?.entries ?? []) if (e.kind === "file" && relatable(e.path)) out.push({ path: e.path, label: `タスク：${label(e.path)}` });
-  for (const e of projects?.entries ?? []) if (e.kind === "dir") out.push({ path: `${e.path}/README.md`, label: `案件：${e.name}` });
-  return out;
-}
-
 const duration = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}時間${m % 60}分` : `${m}分`);
 
 const TAB = "wikidash.rightTab";
@@ -82,7 +73,6 @@ export function RightSidebar({ onOpen, onOpenAi, activePath }: Props) {
   const [today, setToday] = useState<FileData | null>(null);
   const [viewed, setViewed] = useState<FileData | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [options, setOptions] = useState<Option[]>([]);
   const { paused } = useWorkState();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -106,7 +96,6 @@ export function RightSidebar({ onOpen, onOpenAi, activePath }: Props) {
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 30_000);
-    loadOptions().then(setOptions);
     return () => clearInterval(t);
   }, []);
 
@@ -300,8 +289,6 @@ export function RightSidebar({ onOpen, onOpenAi, activePath }: Props) {
     const end = b.end ? toMin(b.end) : offset === 0 ? nowMin : toMin(b.start);
     total[b.meeting ? "meeting" : "work"] += Math.max(0, end - toMin(b.start));
   }
-  const extra = [activePath, draft?.related ?? ""].filter((p, i, a): p is string => relatable(p) && a.indexOf(p) === i && !options.some((o) => o.path === p));
-  const relatedOptions = [...extra.map((p) => ({ path: p, label: label(p) })), ...options];
 
   return (
     <aside class="right" onKeyDown={onKey}>
@@ -377,7 +364,7 @@ export function RightSidebar({ onOpen, onOpenAi, activePath }: Props) {
             }}
             teams={(p) => (offset === 0 ? outlook?.events.find((e) => e.start === p.start && e.title === p.title)?.teams : undefined) ?? undefined}
             draft={draft}
-            editor={draft && <DraftForm draft={draft} options={relatedOptions} busy={busy} onChange={setDraft} onSave={save} onCancel={() => setDraft(null)} />}
+            editor={draft && <DraftForm draft={draft} busy={busy} onChange={setDraft} onSave={save} onCancel={() => setDraft(null)} />}
           />
           {error && <div class="rec-error">{error}</div>}
 
@@ -400,8 +387,8 @@ export function RightSidebar({ onOpen, onOpenAi, activePath }: Props) {
 }
 
 /** あとから入れる1件の欄（タイムラインの、その時間のすぐ下に重ねて出す） */
-function DraftForm({ draft: d, options, busy, onChange, onSave, onCancel }: {
-  draft: Draft; options: Option[]; busy: boolean; onChange: (d: Draft) => void; onSave: (d: Draft) => void; onCancel: () => void;
+function DraftForm({ draft: d, busy, onChange, onSave, onCancel }: {
+  draft: Draft; busy: boolean; onChange: (d: Draft) => void; onSave: (d: Draft) => void; onCancel: () => void;
 }) {
   const set = (p: Partial<Draft>) => onChange({ ...d, ...p });
   const reversed = HHMM.test(d.start) && HHMM.test(d.end) && toMin(d.end) <= toMin(d.start);
@@ -415,7 +402,21 @@ function DraftForm({ draft: d, options, busy, onChange, onSave, onCancel }: {
       }}
       onKeyDown={(e) => e.key === "Escape" && onCancel()}
     >
-      <input class="draft-title" placeholder={d.kind === "plan" ? "予定" : "作業名"} value={d.title} onInput={(e) => set({ title: e.currentTarget.value })} ref={autoFocus} />
+      {d.kind === "actual" ? (
+        <RelatedInput
+          class="draft-rel"
+          placeholder="作業名・タスクを探す"
+          action="入れる"
+          title={d.title}
+          related={d.related}
+          autoFocus
+          onTitle={(v) => set({ title: v })}
+          onRelated={(v) => set({ related: v })}
+          onSubmit={() => valid && onSave(d)}
+        />
+      ) : (
+        <input class="draft-title" placeholder="予定" value={d.title} onInput={(e) => set({ title: e.currentTarget.value })} ref={autoFocus} />
+      )}
       <div class="draft-row">
         <TimeInput value={d.start} onChange={(v) => set({ start: v })} />
         <span class="draft-sep">–</span>
@@ -426,16 +427,6 @@ function DraftForm({ draft: d, options, busy, onChange, onSave, onCancel }: {
           </button>
         )}
       </div>
-      {d.kind === "actual" && (
-        <select class="draft-select" value={d.related} onChange={(e) => set({ related: e.currentTarget.value })}>
-          <option value="">関連なし</option>
-          {options.map((o) => (
-            <option value={o.path} key={o.path}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-      )}
       {d.kind === "actual" && !d.meeting && <input class="draft-progress" placeholder="進捗" value={d.progress} onInput={(e) => set({ progress: e.currentTarget.value })} />}
       <div class="draft-btns">
         {reversed && <span class="draft-error">終了が開始より前</span>}
