@@ -31,9 +31,10 @@ type Props = {
   onActive: (id: string) => void;
   onHeight: (h: number) => void;
   onClose: () => void;
-  /** パネルとエディタのタブのあいだで移す */
   /** パネルとエディタのタブのあいだで移す（なければ移すボタンを出さない） */
   onMove?: () => void;
+  /** 見出しの右に置くボタン（置き場所の切り替えなど） */
+  actions?: ComponentChildren;
   /** ターミナルの右に並べるもの（AI の作業） */
   side?: ComponentChildren;
   /** ターミナルに出た Wiki のファイルを開く */
@@ -41,7 +42,7 @@ type Props = {
 };
 
 /** ターミナル：設定ファイルで決めたコマンド（Claude Code・Copilot CLI など）をタブで切り替える。下部パネルかエディタのタブに置く */
-export function TerminalPanel({ open, place, height, active, onActive, onHeight, onClose, onMove, side, onOpenFile }: Props) {
+export function TerminalPanel({ open, place, height, active, onActive, onHeight, onClose, onMove, actions, side, onOpenFile }: Props) {
   const [items, setItems] = useState<TermState[]>([]);
   const [wiki, setWiki] = useState("");
   const [confirm, setConfirm] = useState(false);
@@ -105,6 +106,7 @@ export function TerminalPanel({ open, place, height, active, onActive, onHeight,
           {onMove && <button class="term-btn icon" onClick={onMove} title={inEditor ? "パネルに戻す" : "エディタに移す"} aria-label={inEditor ? "パネルに戻す" : "エディタに移す"}>
             {inEditor ? TO_PANEL : TO_EDITOR}
           </button>}
+          {actions}
           {!inEditor && (
             <button class="term-btn" onClick={onClose} title="Ctrl+`">
               閉じる

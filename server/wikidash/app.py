@@ -181,6 +181,7 @@ def parent_prompt(port: int) -> str:
 
 
 REPORT_MAX = 50_000  # ai_cli.py done で受け取る報告の上限（文字）
+REQUEST_MAX = 4_000  # 右サイドバーの「AI に頼む」の上限（文字）
 
 
 def report_message(what: str, title: str, done: bool, report: str | None, related: str | None) -> str:
@@ -511,6 +512,17 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         if not items:
             return err(400, "empty")
         return JSON({"delivered": await to_parent(tweeting.sort_message(items)), "count": len(items)})
+
+    async def ai_request(request: Request) -> Response:
+        """右サイドバーの「AI に頼む」：親（Wiki）の AI に依頼を渡す。動いていなければ、それを最初の指示にして起動する。"""
+        try:
+            body = orjson.loads(await request.body() or b"{}")
+        except orjson.JSONDecodeError:
+            return err(400, "bad_body")
+        text = str(body.get("text") or "").strip()[:REQUEST_MAX]
+        if not text:
+            return err(400, "empty")
+        return JSON({"delivered": await to_parent(text)})
 
     async def outlook_status(_: Request) -> Response:
         return JSON({**outlook.status(), "demo": config.outlook_demo})
@@ -1059,6 +1071,7 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         Route("/api/home", home, methods=["GET"]),
         Route("/api/tweets", tweets_list, methods=["GET"]),
         Route("/api/tweets/sort", tweets_sort, methods=["POST"]),
+        Route("/api/ai/request", ai_request, methods=["POST"]),
         Route("/api/outlook", outlook_status, methods=["GET"]),
         Route("/api/outlook/token", outlook_token, methods=["PUT"]),
         Route("/api/outlook/token", outlook_clear, methods=["DELETE"]),

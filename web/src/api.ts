@@ -189,6 +189,9 @@ export type AiItem = {
 };
 export const aiApi = {
   status: () => fetch("/api/ai").then(json<{ items: AiItem[] }>).then((r) => r.items),
+  /** 親（Wiki）の AI に依頼を渡す（動いていなければ起動する） */
+  request: (text: string) =>
+    fetch("/api/ai/request", { method: "POST", headers: WRITE_HEADERS, body: JSON.stringify({ text }) }).then(json<{ delivered: boolean }>),
   ask: (term: string, text: string) =>
     fetch(`/api/ai/${encodeURIComponent(term)}/ask`, { method: "POST", headers: WRITE_HEADERS, body: JSON.stringify({ text }) }).then(json<{ ok: boolean }>),
 };

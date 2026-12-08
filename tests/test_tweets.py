@@ -68,3 +68,10 @@ def test_sort_message_names_unsorted_only(client, monkeypatch):
     # 親の Claude が起動できないときは渡せなかったと返す
     r = client.post("/api/tweets/sort", headers=W)
     assert r.status_code == 200 and r.json() == {"delivered": False, "count": 1}
+
+
+def test_ai_request(client):
+    # 空の依頼は受け取らない。親の Claude が起動できないときは渡せなかったと返す
+    assert client.post("/api/ai/request", headers=W, json={"text": "  "}).status_code == 400
+    r = client.post("/api/ai/request", headers=W, json={"text": "今日の Daily を整えて"})
+    assert r.status_code == 200 and r.json() == {"delivered": False}

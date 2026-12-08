@@ -30,11 +30,9 @@ import { chord, chordPending, isMac, tabAction, type TabAction } from "./tabKeys
 
 const HOME = "home";
 const WIKI = "wiki"; // 親セッション（Wiki）
-const STORE_KEY = "wikidash.layout.term";
-/** エディタのタブに移したターミナル */
-const TERMINAL = "terminal:";
-/** 左のグループの決まったタブ：Wiki の AI のターミナル。ホームやノートは右のグループに開く */
-const FIXED = TERMINAL;
+const STORE_KEY = "wikidash.layout.panel";
+/** 左のグループの決まったタブ：ホーム */
+const FIXED = HOME;
 const MAC = isMac();
 
 /** セッションごとの画面の状態（左右のエディターグループとそのタブ、左サイドバー、ターミナルのタブ） */
@@ -49,19 +47,22 @@ type View = Groups & {
   termTab?: string | null;
 };
 
-/** 分割の向き：左右・上下 */
-type Arrange = "row" | "col";
-const ARRANGES: { id: Arrange | null; label: string; title: string }[] = [
-  { id: null, label: "分割なし", title: "1つのタブの段にまとめる" },
-  { id: "row", label: "左右", title: "左右に分割する" },
-  { id: "col", label: "上下", title: "上下に分割する" },
+/** ターミナルのパネルの置き場所（VS Code のパネルと同じ） */
+type TermPos = "bottom" | "top" | "left" | "right";
+const TERM_POS: { id: TermPos; label: string }[] = [
+  { id: "bottom", label: "下" },
+  { id: "top", label: "上" },
+  { id: "left", label: "左" },
+  { id: "right", label: "右" },
 ];
 
 type Layout = {
   right: boolean;
-  arrange?: Arrange;
-  /** 上下に分割したときの上の高さ（%） */
-  colRatio?: number;
+  /** ターミナルのパネルの置き場所・全面に出すか・大きさ（上下は高さ、左右は幅の %） */
+  termPos?: TermPos;
+  termMax?: boolean;
+  termPct?: number;
+  termPctSide?: number;
   /** 右の「AI の作業」パネル */
   ai?: boolean;
   term?: boolean;
@@ -131,12 +132,12 @@ export function App() {
     };
   };
 
-  /** ターミナルを出す：左のグループの決まったタブ */
+  /** ターミナルのパネルを出す */
   const showTerm = (l: Layout, termTab?: string): Layout => {
-    const w = l.views[WIKI] ?? emptyView(WIKI);
-    const v = termTab ? { ...w, termTab } : w;
-    return { ...l, current: WIKI, views: { ...l.views, [WIKI]: groups.show(v, 0, TERMINAL, FIXED) } };
+    const v = l.views[WIKI] ?? emptyView(WIKI);
+    return { ...l, current: WIKI, term: true, views: { ...l.views, [WIKI]: termTab ? { ...v, termTab } : v } };
   };
+
 
   /** 外の作業が終わったら（ai_cli.py done）：Wiki に戻り、報告を受け取った親の AI のターミナルを開く */
   /** 親の Claude のターミナルを開く（つぶやきの整理） */
@@ -213,9 +214,9 @@ export function App() {
 
   /** 開いているタブならそのグループで出し、なければ選んでいる側に開く */
   const showRight = (v: View, id: string): View =>
-    v.tabs2?.includes(id) ? groups.show(v, 1, id, FIXED) : v.tabs.includes(id) ? groups.show(v, 0, id, FIXED) : groups.open(v, id, FIXED);
+    id === HOME ? groups.show(v, 0, HOME, FIXED) : v.tabs2?.includes(id) ? groups.show(v, 1, id, FIXED) : v.tabs.includes(id) ? groups.show(v, 0, id, FIXED) : groups.open(v, id, FIXED);
   const openFile = (path: string) =>
-    setLayout((l) => ({ ...l, current: WIKI, views: { ...l.views, [WIKI]: showRight(l.views[WIKI] ?? emptyView(WIKI), path) } }));
+    setLayout((l) => ({ ...l, current: WIKI, termMax: false, views: { ...l.views, [WIKI]: showRight(l.views[WIKI] ?? emptyView(WIKI), path) } }));
   const openBeside = openFile;
   const showHome = () => openFile(HOME);
 
@@ -228,35 +229,17 @@ export function App() {
         const s = parseDiffTab(t);
         return !!s && s.kind === spec.kind && s.path === spec.path;
       };
-      return { ...l, current: WIKI, views: { ...l.views, [WIKI]: groups.replaceOrOpen(v, id, same, FIXED) } };
+      return { ...l, current: WIKI, termMax: false, views: { ...l.views, [WIKI]: groups.replaceOrOpen(v, id, same, FIXED) } };
     });
   };
 
   const split = groups.isSplit(view);
   /** 右を全幅にしているか（比較タブは初めから全幅。ターミナルを出すと並べる） */
-  const arrange: Arrange = layout.arrange ?? "row";
-  /** 分割なし・左右・上下を選ぶ。分割するときは、ターミナル以外の今のタブ（なければ最後のタブ）をもう一方に移す。分割なしは右のタブを左にまとめる */
-  const pickArrange = (dir: Arrange | null) =>
-    setLayout((l) => {
-      const v = l.views[WIKI] ?? emptyView(WIKI);
-      let next: View = v;
-      if (dir === null) {
-        if (groups.isSplit(v)) {
-          const { tabs2 = [], active2: _a, ...rest } = v;
-          next = { ...rest, tabs: [...v.tabs, ...tabs2.filter((t) => !v.tabs.includes(t))], active: groups.focusedActive(v) || v.active, focus: 0 };
-        }
-      } else if (!groups.isSplit(v)) {
-        const others = v.tabs.filter((t) => t !== FIXED);
-        const pick = v.active !== FIXED && others.includes(v.active) ? v.active : others[others.length - 1];
-        if (pick) next = groups.move(v, pick, 0, 1, FIXED);
-      }
-      return { ...l, arrange: dir ?? l.arrange, views: { ...l.views, [WIKI]: next } };
-    });
   const focus: Group = groups.focusOf(view);
   const shown = groups.focusedActive(view);
-  const shownRight = groups.activeOf(view, 1) || (view.active === HOME ? HOME : "");
+  const shownRight = view.active === HOME && !layout.termMax ? HOME : "";
   const activeSpec = parseDiffTab(shown);
-  const activeFile = !isWiki || shown === HOME || shown === BROWSER_PANE || shown === TERMINAL ? null : activeSpec ? activeSpec.path : shown;
+  const activeFile = !isWiki || shown === HOME || shown === BROWSER_PANE ? null : activeSpec ? activeSpec.path : shown;
   const left = view.left ?? null;
   const setLeft = (v: Left | null) => updateView(WIKI, (x) => ({ ...x, left: v }));
   /** アクティビティバー：選んでいるものをもう一度押すと左サイドバーを閉じる */
@@ -286,7 +269,7 @@ export function App() {
   const sessionKey = "wiki";
   // 最近開いたノート（ファイル名で開くの空のときに出す）
   useEffect(() => {
-    if (shown && shown !== HOME && shown !== BROWSER_PANE && shown !== TERMINAL && !parseDiffTab(shown)) recent.add(sessionKey, shown);
+    if (shown && shown !== HOME && shown !== BROWSER_PANE && !parseDiffTab(shown)) recent.add(sessionKey, shown);
   }, [sessionKey, shown]);
   /** キー操作から今の画面を見る */
   const keyState = useRef({ view, focus, cur });
@@ -299,8 +282,8 @@ export function App() {
     setLayout((l) => showTerm(l, term));
     setTimeout(() => window.dispatchEvent(new Event(TERM_FOCUS)), 80);
   };
-  /** 上部の「ターミナル」・Ctrl+`：左のターミナルを出す */
-  const toggleTerm = () => setLayout((l) => showTerm(l));
+  /** 上部の「ターミナル」・Ctrl+`：ターミナルのパネルを開閉する */
+  const toggleTerm = () => setLayout((l) => (termShown(l) ? { ...l, term: false, termMax: false } : showTerm(l)));
 
   // タブの操作のキー（VS Code と同じ。tabKeys.ts）
   /** 閉じたタブ（Ctrl/⌘+Shift+T で開き直す。新しいものが最後） */
@@ -342,6 +325,7 @@ export function App() {
     else if (a.t === "side") next = groups.toSide(v, a.dir, FIXED);
     else if (a.t === "home") {
       next = showRight(v, HOME);
+      setLayout((l) => (l.termMax ? { ...l, termMax: false } : l));
       if (next === v) return;
       updateView(curRef.current, () => next);
       setTimeout(() => (document.activeElement as HTMLElement | null)?.blur?.(), 0);
@@ -414,7 +398,7 @@ export function App() {
         const inEditor = (e.target as Element | null)?.closest?.(".editor-group");
         const g: Group = inEditor ? (Number(inEditor.getAttribute("data-group")) as Group) : f;
         const shownTab = groups.activeOf(v, g);
-        if (!shownTab || shownTab === HOME || shownTab === BROWSER_PANE || shownTab === TERMINAL) return;
+        if (!shownTab || shownTab === HOME || shownTab === BROWSER_PANE) return;
         e.preventDefault();
         setFindBar({ group: g, replace: key === "h", stamp: Date.now() });
         return;
@@ -423,7 +407,7 @@ export function App() {
       const g = e.key === "1" ? 0 : e.key === "2" ? 1 : null;
       if (e.key === "\\" || e.code === "Backslash") {
         e.preventDefault();
-        updateView(id, (v) => (groups.focusedActive(v) === TERMINAL ? v : groups.splitActive(v, FIXED)));
+        updateView(id, (v) => groups.splitActive(v, FIXED));
       } else if (g !== null) {
         e.preventDefault();
         updateView(id, (v) => groups.focusGroup(v, g));
@@ -462,17 +446,16 @@ export function App() {
     const id = groups.activeOf(view, g);
     const onOpen = openFile;
     if (isWiki && id === HOME) return <Home onOpen={openFile} onOpenBeside={openBeside} review={reviewCount} onReview={showReview} />;
-    if (id === TERMINAL) return terminal("editor");
     return id ? documentView(id, onOpen) : null;
   };
 
-  const tabLabelOf = (t: string) => (t === BROWSER_PANE ? "ブラウザ" : t === HOME ? "ホーム" : tabLabel(t));
+  const tabLabelOf = (t: string) => (t === BROWSER_PANE ? "ブラウザ" : tabLabel(t));
   const editorGroup = (g: Group) => (
     <EditorGroup
       g={g}
       split={split}
       focused={focus === g}
-      home={g === 0 ? { id: homeTab, label: "ターミナル" } : undefined}
+      home={g === 0 ? { id: homeTab, label: "ホーム" } : undefined}
       tabs={groups.tabsOf(view, g)}
       active={groups.activeOf(view, g)}
       label={tabLabelOf}
@@ -486,7 +469,7 @@ export function App() {
         setCurrentView((v) => groups.close(v, g, t, homeTab));
       }}
       onFocus={() => focus !== g && setCurrentView((v) => groups.focusGroup(v, g))}
-      onSplit={() => setCurrentView((v) => (groups.activeOf(v, g) === TERMINAL ? v : groups.splitActive(groups.focusGroup(v, g), homeTab)))}
+      onSplit={() => setCurrentView((v) => groups.splitActive(groups.focusGroup(v, g), homeTab))}
       onDropTabs={(d, index) => {
         setDrag(null);
         setCurrentView((v) => groups.move(v, d.id, d.from, g, homeTab, index));
@@ -506,17 +489,34 @@ export function App() {
     </EditorGroup>
   );
 
-  /** ターミナル（下部パネルか、エディタのタブ） */
-  const terminal = (place: "panel" | "editor") => (
+  const termPos: TermPos = layout.termPos ?? "bottom";
+  /** ターミナルのパネル。見出しの右で置き場所（下・上・左・右）・全面・閉じるを切り替える */
+  const terminal = () => (
     <TerminalPanel
       open
-      place={place}
-      height={layout.termH ?? 320}
+      place="editor"
+      height={0}
       active={view.termTab ?? null}
       onActive={(id) => updateView(WIKI, (v) => ({ ...v, termTab: id }))}
-      onHeight={(h) => setLayout((l) => ({ ...l, termH: h }))}
+      onHeight={() => undefined}
       onClose={toggleTerm}
       onOpenFile={openFile}
+      actions={
+        <span class="term-place">
+          {TERM_POS.map((p) => (
+            <button key={p.id} class={`term-btn${!layout.termMax && termPos === p.id ? " on" : ""}`} title={`${p.label}に置く`}
+              onClick={() => setLayout((l) => ({ ...l, termPos: p.id, termMax: false }))}>
+              {p.label}
+            </button>
+          ))}
+          <button class={`term-btn${layout.termMax ? " on" : ""}`} title="全面に出す" onClick={() => setLayout((l) => ({ ...l, termMax: !l.termMax }))}>
+            全面
+          </button>
+          <button class="term-btn" title="隠す（Ctrl+`）" onClick={toggleTerm}>
+            ×
+          </button>
+        </span>
+      }
       side={
         layout.ai && (
           <SidePane width={layout.aiW ?? 300} onWidth={(w) => setLayout((l) => ({ ...l, aiW: w }))}>
@@ -524,6 +524,26 @@ export function App() {
           </SidePane>
         )
       }
+    />
+  );
+  /** エディター（左右の分割を含む） */
+  const editors = (
+    <EditorSplit left={editorGroup(0)} right={split ? editorGroup(1) : undefined} ratio={view.splitRatio ?? 50}
+      onRatio={(splitRatio) => setCurrentView((v) => ({ ...v, splitRatio }))} />
+  );
+  /** エディターとターミナルのパネルを置き場所に合わせて並べる。閉じても全面でも、隠すだけで中身は持ち続ける */
+  const vertical = termPos === "bottom" || termPos === "top";
+  const termFirst = termPos === "top" || termPos === "left";
+  const pct = vertical ? (layout.termPct ?? 38) : (layout.termPctSide ?? 40);
+  const shownTerm = layout.term !== false;
+  const workArea = (
+    <EditorSplit
+      dir={vertical ? "col" : "row"}
+      left={termFirst ? <div class="term-slot">{terminal()}</div> : editors}
+      right={termFirst ? editors : <div class="term-slot">{terminal()}</div>}
+      ratio={termFirst ? pct : 100 - pct}
+      only={!shownTerm ? (termFirst ? 1 : 0) : layout.termMax ? (termFirst ? 0 : 1) : null}
+      onRatio={(r) => setLayout((l) => ({ ...l, [vertical ? "termPct" : "termPctSide"]: termFirst ? r : 100 - r }))}
     />
   );
 
@@ -538,13 +558,6 @@ export function App() {
           </button>
         </nav>
         <span class="fill" />
-        <span class="arrange" role="group" aria-label="並べ方">
-          {ARRANGES.map((a) => (
-            <button key={a.label} class={`toggle${(split ? arrange : null) === a.id ? " on" : ""}`} title={a.title} onClick={() => pickArrange(a.id)}>
-              {a.label}
-            </button>
-          ))}
-        </span>
         <button class={`toggle${shownRight === HOME ? " on" : ""}`} onClick={showHome} title={MAC ? "⌘+Shift+H" : "Ctrl+Shift+H"}>
           ホーム
         </button>
@@ -600,13 +613,7 @@ export function App() {
               </button>
             </div>
           )}
-          {arrange === "col" ? (
-            <EditorSplit dir="col" left={editorGroup(0)} right={split ? editorGroup(1) : undefined}
-              ratio={layout.colRatio ?? 55} onRatio={(colRatio) => setLayout((l) => ({ ...l, colRatio }))} />
-          ) : (
-            <EditorSplit left={editorGroup(0)} right={split ? editorGroup(1) : undefined} ratio={view.splitRatio ?? 50}
-              onRatio={(splitRatio) => setCurrentView((v) => ({ ...v, splitRatio }))} />
-          )}
+          {workArea}
         </div>
         <SidePane width={layout.rightW ?? 320} onWidth={(w) => setLayout((l) => ({ ...l, rightW: w }))}>
           <RightSidebar onOpen={openFile} onOpenAi={openAiSession} onHome={showHome} activePath={activeFile} />
@@ -627,7 +634,7 @@ export function App() {
 
 /** 左のターミナルを表示しているか */
 function termShown(l: Layout): boolean {
-  return (l.views[WIKI]?.active ?? FIXED) === TERMINAL;
+  return l.term !== false;
 }
 
 /** セッションのタブの印：応答中（青）・許可待ち（橙）。入力待ち・未起動は出さない */
