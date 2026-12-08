@@ -60,16 +60,20 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .stat.warn b { color: var(--attn); }
 
 /* 次の一手：今日やるの中でいちばん先に手を付けるもの */
-.next-up { flex: none; height: 56px; display: flex; align-items: center; gap: 14px; padding: 0 16px 0 18px; border-radius: 12px; background: var(--navy); color: #eef1f6; min-width: 0; }
-.next-label { font-size: 12px; color: #9fb0d0; white-space: nowrap; flex: none; }
-.next-title { font-size: 17px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; text-align: left; }
+.next-up { flex: none; height: 64px; display: flex; align-items: center; gap: 14px; padding: 0 14px 0 20px; border-radius: 12px; background: var(--accent); color: #fff; min-width: 0; box-shadow: 0 4px 14px rgba(47, 91, 211, 0.28); }
+.next-label { font-size: 12px; font-weight: 700; color: var(--accent); background: #fff; border-radius: 999px; padding: 3px 10px; white-space: nowrap; flex: none; }
+.next-title { font-size: 20px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; text-align: left; }
 .next-title:hover { text-decoration: underline; }
-.next-why { font-size: 13px; color: #f3b98a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 0; min-width: 0; }
-.next-up.none .next-why { color: #9fb0d0; }
-.next-go { flex: none; background: var(--accent); color: #fff; border-radius: 8px; padding: 7px 14px; font-weight: 700; white-space: nowrap; }
-.next-go:hover { background: #2549b0; }
-.next-alt { flex: none; font-size: 12px; color: #9fb0d0; white-space: nowrap; }
-.next-alt:hover { color: #fff; }
+.next-due { flex: none; font-size: 13px; font-weight: 700; padding: 2px 9px; border-radius: 6px; background: rgba(255, 255, 255, 0.18); white-space: nowrap; }
+.next-due.late { background: var(--attn); color: #fff; }
+.next-why { font-size: 13px; color: #dce7ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 0; min-width: 0; }
+.next-go { flex: none; background: #fff; color: var(--accent); border-radius: 8px; padding: 9px 16px; font-weight: 700; white-space: nowrap; }
+.next-go:hover { background: #eef3ff; }
+.next-alt { flex: none; font-size: 12px; color: #dce7ff; white-space: nowrap; }
+.next-alt:hover { color: #fff; text-decoration: underline; }
+.next-up.none { background: var(--pane); color: var(--sub); box-shadow: none; }
+.next-up.none .next-why { color: var(--sub); }
+.row.hero { background: #eef3ff; box-shadow: inset 3px 0 0 var(--accent); padding-left: 8px; }
 .home-later { font-size: 12px; color: #98a2b3; white-space: nowrap; cursor: help; }
 .rules-btn { font-size: 12px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--sub); white-space: nowrap; }
 .rules-btn.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }

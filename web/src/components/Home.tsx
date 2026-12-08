@@ -114,7 +114,8 @@ function NextUp({ next, onOpen, pick, setPick }: { next: Line[]; onOpen: (p: str
           <button class="next-title" title={l.note} onClick={() => onOpen(l.item.path)}>
             {l.item.title}
           </button>
-          <span class="next-why">{[l.right, l.item.status === "doing" ? "進行中" : l.sub].filter(Boolean).join("・")}</span>
+          {l.right && <span class={`next-due${l.level === "late" ? " late" : ""}`}>{l.right}</span>}
+          <span class="next-why">{l.item.status === "doing" ? "進行中" : l.sub}</span>
           <button class="next-go" onClick={() => (setPick(0), start(l.item))}>
             ▶ 作業を始める
           </button>
@@ -154,12 +155,10 @@ function Board({ t, today, loaded, onOpen, onOpenBeside, fixes, next }: ViewProp
   const setSorting = (v: boolean) => setSortingState((sortingOpen = v));
   const nFix = new Set(fixes.flatMap((g) => g.fixes.map((f) => f.item.path))).size;
   const row = { onOpen };
-  const lines = (ls: Line[], play = false) => ls.map((l) => <Row key={l.item.path} line={l} play={play} {...row} />);
+  const lines = (ls: Line[], play = false) => ls.map((l) => <Row key={l.item.path} line={l} play={play} hero={l.item.path === hero} {...row} />);
   // 今日やるは次の一手と同じ順（急ぐものから）。候補でないもの（完了・記録中など）はそのあと
   const order = new Map(next.map((l, k) => [l.item.path, k]));
-  const todayLines = t.today
-    .filter((l) => l.item.path !== hero)
-    .sort((a, b) => (order.get(a.item.path) ?? 1e9) - (order.get(b.item.path) ?? 1e9));
+  const todayLines = [...t.today].sort((a, b) => (order.get(a.item.path) ?? 1e9) - (order.get(b.item.path) ?? 1e9));
   const [left, leftH] = useHeight();
   const [right, rightH] = useHeight();
   const head = HEAD_H;
@@ -265,10 +264,10 @@ function Block(p: { cls?: string; title: string; n: number; rules: keyof typeof 
 }
 
 /** 1件の行。どこでも同じ形：題名・薄い補足・右端の期限など。押すとノートを開く。play なら ▶ で作業を始める */
-function Row({ line: l, onOpen, play }: { line: Line; onOpen: (p: string) => void; play?: boolean }) {
+function Row({ line: l, onOpen, play, hero }: { line: Line; onOpen: (p: string) => void; play?: boolean; hero?: boolean }) {
   const i = l.item;
   return (
-    <li class={`row${i.status === "done" ? " done" : ""}`} title={l.note ? `${i.title}：${l.note}` : i.title}>
+    <li class={`row${i.status === "done" ? " done" : ""}${hero ? " hero" : ""}`} title={l.note ? `${i.title}：${l.note}` : i.title}>
       <button class="row-title" onClick={() => onOpen(i.path)}>
         {i.title}
       </button>
