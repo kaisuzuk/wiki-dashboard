@@ -26,7 +26,7 @@ function start() {
   if (started) return;
   started = true;
   refreshAi();
-  events.on((ev) => (ev.type === "ai" || ev.type === "work-done") && refreshAi());
+  events.on((ev) => ev.type === "ai" && refreshAi());
   events.onState((c) => c && refreshAi());
   setInterval(refreshAi, 15000); // AI のプロセスが起動・終了したことを拾う
 }

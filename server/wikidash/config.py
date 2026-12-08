@@ -58,6 +58,8 @@ class Config:
     claude_hooks: bool = True  # ダッシュボードのターミナルの Claude Code に、応答ごとの編集記録のフックを付ける
     auto_files: tuple[str, ...] = ("_index.md",)  # 自動で作り直すファイル（変更の一覧と確認待ちに出さず、コミットに一緒に入れる）
     credits: tuple[CreditSource, ...] = field(default_factory=default_sources)  # クレジット使用量の取り方
+    sessions_dir: Path | None = None  # Wiki の外の AI の作業記録の置き場所（session_log.py）。None のときは WIKIDASH_SESSIONS か既定の場所
+    sessions_import: bool = True  # Wiki の外の AI の作業記録を Daily に取り込む
     copilot_hooks: bool = False  # Copilot CLI のユーザー設定（~/.copilot/hooks）に、応答ごとの編集記録のフックを置く
 
     def term_profiles(self) -> tuple[TermProfile, ...]:
@@ -148,4 +150,6 @@ def load(argv: list[str] | None = None) -> Config:
         auto_files=tuple(str(x) for x in data.get("git", {}).get("auto_files", ["_index.md"])),
         credits=demo_sources() if args.credits_demo else _credits(data.get("credit", [])),
         copilot_hooks=bool(data.get("git", {}).get("copilot_hooks", True)),
+        sessions_dir=_path(data.get("sessions", {}).get("dir")),
+        sessions_import=bool(data.get("sessions", {}).get("import", True)),
     )
