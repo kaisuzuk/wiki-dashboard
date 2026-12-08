@@ -4,7 +4,7 @@ import { aiApi } from "../api";
 import { useAi } from "../ai";
 import { autoFocus } from "../focus";
 import { changeToday, startWork } from "../recordWork";
-import { loadOptions } from "./RightSidebar";
+import { RelatedInput } from "./RelatedInput";
 import { setMain, setPaused, useWorkState, type Paused } from "../workState";
 import { baseTitle, fromMin, hhmm, parseLog, running, INTERRUPT, isInterrupt, startEntry, stopEntry, toMin, unfilled, ymd, type LogBlock } from "../worklog";
 
@@ -28,7 +28,6 @@ export function NowCard({ text, now }: Props) {
   // 記録していないときの入力欄（作業名と関連）
   const [title, setTitle] = useState("");
   const [related, setRelated] = useState("");
-  const [options, setOptions] = useState<{ path: string; label: string }[]>([]);
   const start = async () => {
     const t = title.trim();
     if (!t || busy) return;
@@ -145,26 +144,16 @@ export function NowCard({ text, now }: Props) {
     <div class="now-idle">
       <div class="now-idle-title">記録していません</div>
       <div class="now-start">
-        <input
-          placeholder="作業名"
-          value={title}
+        <RelatedInput
+          placeholder="作業名・タスクを探す"
+          action="始める"
+          title={title}
+          related={related}
           disabled={busy}
-          onInput={(e) => setTitle(e.currentTarget.value)}
-          onKeyDown={(e) => e.key === "Enter" && !e.isComposing && start()}
+          onTitle={setTitle}
+          onRelated={setRelated}
+          onSubmit={start}
         />
-        <select
-          value={related}
-          title="関連"
-          onFocus={() => options.length || loadOptions().then(setOptions)}
-          onChange={(e) => setRelated(e.currentTarget.value)}
-        >
-          <option value="">関連なし</option>
-          {options.map((o) => (
-            <option key={o.path} value={o.path}>
-              {o.label}
-            </option>
-          ))}
-        </select>
         <button class="btn small pri" disabled={busy || !title.trim()} onClick={start}>
           開始
         </button>

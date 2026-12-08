@@ -34,6 +34,8 @@ export type Item = {
   project: string | null; // 案件の README のパス
   /** 最後に手を動かした日：作業ログに出てきた最後の日。出てこなければファイルの更新日 */
   lastActive: string;
+  /** 作業ログに出てきた最後の日。出てこなければ null */
+  lastLogged: string | null;
   loggedToday: boolean;
 };
 
@@ -194,6 +196,7 @@ export function readItems(files: HomeFile[], today: string): Item[] {
       waitingFor: fields["待ち"] ?? "",
       project: projectLink,
       lastActive: logged ?? (updated > today ? today : updated),
+      lastLogged: logged ?? null,
       loggedToday: logged === today,
     });
   }
