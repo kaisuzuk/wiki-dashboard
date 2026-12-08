@@ -4,9 +4,10 @@ import { api, ConflictError, lintApi, type LintIssue } from "../api";
 import { reveal } from "../search";
 import { choices, dateChange, inventory, setFields, type Change, type FixGroup } from "../inventory";
 import { events } from "../events";
-import { addDays, DAYS, md, readItems, RULES, triage, type Entry, type HomeFile, type Line, type Triage } from "../home";
+import { addDays, DAYS, md, nextUp, readItems, RULES, triage, type Entry, type HomeFile, type Item, type Line, type Triage } from "../home";
+import { startWork } from "../recordWork";
 import { sortWithClaude, useTweets } from "../tweets";
-import { ymd } from "../worklog";
+import { baseTitle, dailyPath, relatedPaths, running, ymd } from "../worklog";
 
 type Props = { onOpen: (path: string) => void; onOpenBeside?: (path: string) => void; review?: number; onReview?: () => void };
 
@@ -48,7 +49,16 @@ export function Home({ onOpen, onOpenBeside, review = 0, onReview }: Props) {
   const t = useMemo(() => triage(items, today), [items, today]);
   const fixes = useMemo(() => inventory(items, today, lint), [items, today, lint]);
   const [, m, d] = today.split("-").map(Number);
-  const p = { t, today, loaded: !!files, onOpen, onOpenBeside: onOpenBeside ?? onOpen, fixes };
+  // 記録中の作業（次の一手には出さない）
+  const rec = useMemo(() => {
+    const path = dailyPath(new Date(`${today}T12:00:00`));
+    const f = files?.find((x) => x.path === path);
+    const b = f ? running(f.text) : null;
+    return b ? { title: baseTitle(b.title), related: relatedPaths(b.related, path) } : null;
+  }, [files, today]);
+  const skip = (i: Item) => !!rec && (rec.title === i.title || rec.related.includes(i.path));
+  const next = useMemo(() => nextUp(t.today, today, skip), [t, today, rec]);
+  const p = { t, today, loaded: !!files, onOpen, onOpenBeside: onOpenBeside ?? onOpen, fixes, next };
 
   return (
     <div class="home">
@@ -56,7 +66,7 @@ export function Home({ onOpen, onOpenBeside, review = 0, onReview }: Props) {
         <h1 class="home-date">
           {m}月{d}日<span class="home-dow">（{dow(today)}）</span>
         </h1>
-        <p class="home-summary">{files ? summary(t) : "読み込み中…"}</p>
+        <div class="home-stats">{files ? <Stats t={t} /> : <span class="home-loading">読み込み中…</span>}</div>
         {unsorted > 0 && (
           <button class="home-ai tw-has" title="Wiki の Claude と1件ずつ整理する" onClick={() => sortWithClaude()}>
             未整理のつぶやき {unsorted}件
@@ -72,13 +82,56 @@ export function Home({ onOpen, onOpenBeside, review = 0, onReview }: Props) {
   );
 }
 
-function summary(t: Triage): string {
-  const a = t.attention.length;
+/** 見出しの横の件数（今日やる・先に片づける・待ち） */
+function Stats({ t }: { t: Triage }) {
   const n = t.today.filter((l) => l.item.status !== "done").length;
-  return `今日やるのは${n}件。${a ? `先に片づけるものが${a}件あります。` : "先に片づけるものはありません。"}`;
+  return (
+    <>
+      <span class="stat">
+        今日やる<b>{n}</b>
+      </span>
+      <span class={`stat${t.attention.length ? " warn" : ""}`}>
+        先に片づける<b>{t.attention.length}</b>
+      </span>
+      <span class="stat">
+        待ち<b>{t.waiting.length}</b>
+      </span>
+    </>
+  );
 }
 
-type ViewProps = { t: Triage; today: string; loaded: boolean; onOpen: (p: string) => void; onOpenBeside: (p: string) => void; fixes: FixGroup[] };
+/** 作業を始める（今日の Daily に記録を始める。関連はそのノート） */
+const start = (i: Item) => startWork(i.title, i.path).catch(() => false);
+
+/** 次の一手：今日やるの中でいちばん先に手を付けるもの。「ほかを選ぶ」で次の候補へ */
+function NextUp({ next, onOpen, pick, setPick }: { next: Line[]; onOpen: (p: string) => void; pick: number; setPick: (n: number) => void }) {
+  const l = next.length ? next[pick % next.length] : null;
+  return (
+    <div class={`next-up${l ? "" : " none"}`}>
+      <span class="next-label">次の一手</span>
+      {l ? (
+        <>
+          <button class="next-title" title={l.note} onClick={() => onOpen(l.item.path)}>
+            {l.item.title}
+          </button>
+          <span class="next-why">{[l.right, l.item.status === "doing" ? "進行中" : l.sub].filter(Boolean).join("・")}</span>
+          <button class="next-go" onClick={() => (setPick(0), start(l.item))}>
+            ▶ 作業を始める
+          </button>
+          {next.length > 1 && (
+            <button class="next-alt" onClick={() => setPick((pick + 1) % next.length)}>
+              ほかを選ぶ ›
+            </button>
+          )}
+        </>
+      ) : (
+        <span class="next-why">今日やるタスクはありません</span>
+      )}
+    </div>
+  );
+}
+
+type ViewProps = { t: Triage; today: string; loaded: boolean; onOpen: (p: string) => void; onOpenBeside: (p: string) => void; fixes: FixGroup[]; next: Line[] };
 
 const RULE_OF = {
   attention: [RULES.due.rule.replace(/のうち.*$/, "のうち、期限を過ぎたもの"), RULES.check.rule, RULES.stalled.rule],
@@ -94,18 +147,25 @@ const RULE_OF = {
 /** 棚卸を開いているか（ノートを開いてホームに戻っても棚卸のまま） */
 let sortingOpen = false;
 
-function Board({ t, today, loaded, onOpen, onOpenBeside, fixes }: ViewProps) {
+function Board({ t, today, loaded, onOpen, onOpenBeside, fixes, next }: ViewProps) {
+  const [pick, setPick] = useState(0);
+  const hero = next.length ? next[pick % next.length].item.path : null;
   const [sorting, setSortingState] = useState(sortingOpen);
   const setSorting = (v: boolean) => setSortingState((sortingOpen = v));
   const nFix = new Set(fixes.flatMap((g) => g.fixes.map((f) => f.item.path))).size;
   const row = { onOpen };
-  const lines = (ls: Line[]) => ls.map((l) => <Row key={l.item.path} line={l} {...row} />);
+  const lines = (ls: Line[], play = false) => ls.map((l) => <Row key={l.item.path} line={l} play={play} {...row} />);
+  // 今日やるは次の一手と同じ順（急ぐものから）。候補でないもの（完了・記録中など）はそのあと
+  const order = new Map(next.map((l, k) => [l.item.path, k]));
+  const todayLines = t.today
+    .filter((l) => l.item.path !== hero)
+    .sort((a, b) => (order.get(a.item.path) ?? 1e9) - (order.get(b.item.path) ?? 1e9));
   const [left, leftH] = useHeight();
   const [right, rightH] = useHeight();
   const head = HEAD_H;
   // 左の列：今日やると、待っているもの・動いている案件で行数を分ける
   const avail = Math.max(2, Math.floor((leftH - 2 * head - GAP_H) / ROW_H));
-  const needT = Math.max(1, t.today.length);
+  const needT = Math.max(1, todayLines.length);
   const needP = Math.max(1, t.waiting.length, t.projects.length);
   let limP = needP;
   let limT = needT;
@@ -114,14 +174,14 @@ function Board({ t, today, loaded, onOpen, onOpenBeside, fixes }: ViewProps) {
     limT = Math.max(1, avail - limP);
     if (limT > needT) (limP += limT - needT), (limT = needT);
   }
-  const limA = Math.max(1, Math.floor((rightH - head - ATTN_PAD) / ROW_H));
   const common = { loaded };
   return (
     <div class="board">
+      <NextUp next={next} onOpen={onOpen} pick={pick} setPick={setPick} />
       <div class="board-main">
         <div class="board-col" ref={left}>
           <Block title="今日やる" n={t.today.length} rules="today" limit={limT} {...common} empty="ありません">
-            {lines(t.today)}
+            {lines(todayLines, true)}
           </Block>
           <div class="board-pair">
             <Block title="待っているもの" n={t.waiting.length} rules="waiting" limit={limP} {...common} empty="なし">
@@ -138,18 +198,13 @@ function Board({ t, today, loaded, onOpen, onOpenBeside, fixes }: ViewProps) {
           {sorting ? (
             <Inventory groups={fixes} today={today} onOpen={onOpenBeside} onClose={() => setSorting(false)} />
           ) : (
-            <Block
-              cls="attention"
-              title="先に片づける"
-              n={t.attention.length}
-              rules="attention"
-              limit={limA}
-              {...common}
-              empty="ありません"
+            <Attention
+              lines={t.attention}
+              height={rightH}
+              loaded={loaded}
+              onOpen={onOpen}
               action={nFix > 0 && <button class="fold" onClick={() => setSorting(true)}>棚卸 {nFix}件</button>}
-            >
-              {lines(t.attention)}
-            </Block>
+            />
           )}
         </div>
       </div>
@@ -159,9 +214,11 @@ function Board({ t, today, loaded, onOpen, onOpenBeside, fixes }: ViewProps) {
 
 // 行・見出しの高さ（app.css と合わせる）
 const ROW_H = 34;
-const HEAD_H = 30;
+const HEAD_H = 34;
 const GAP_H = 18;
-const ATTN_PAD = 20;
+const ATTN_PAD = 24;
+const ATTN_ROW_H = 30;
+const GROUP_H = 26;
 
 /** 要素の高さを見張る */
 function useHeight(): [(el: HTMLDivElement | null) => void, number] {
@@ -207,15 +264,78 @@ function Block(p: { cls?: string; title: string; n: number; rules: keyof typeof 
   );
 }
 
-/** 1件の行。どこでも同じ形：題名 ・ 理由や補足（1行）。押すとノートを開く */
-function Row({ line: { item: i, note, warn }, onOpen }: { line: Line; onOpen: (p: string) => void }) {
+/** 1件の行。どこでも同じ形：題名・薄い補足・右端の期限など。押すとノートを開く。play なら ▶ で作業を始める */
+function Row({ line: l, onOpen, play }: { line: Line; onOpen: (p: string) => void; play?: boolean }) {
+  const i = l.item;
   return (
-    <li class={`row${i.status === "done" ? " done" : ""}`} title={note ? `${i.title}：${note}` : i.title}>
+    <li class={`row${i.status === "done" ? " done" : ""}`} title={l.note ? `${i.title}：${l.note}` : i.title}>
       <button class="row-title" onClick={() => onOpen(i.path)}>
         {i.title}
       </button>
-      <span class={`row-note${warn ? " warn" : ""}`}>{note}</span>
+      <span class="row-sub">{l.sub}</span>
+      <span class={`row-right${l.level ? ` ${l.level}` : ""}`}>{l.right}</span>
+      {play && i.status !== "done" && (
+        <button class="row-play" title="作業を始める" onClick={() => start(i)}>
+          ▶
+        </button>
+      )}
     </li>
+  );
+}
+
+/**
+ * 先に片づける：理由のまとまりごとに見出しを付けて並べる。枠の高さに入る分だけ出し、残りは「ほか N件」。
+ * 押すと枠の中だけでスクロールして全部を見られる。
+ */
+function Attention({ lines, height, loaded, onOpen, action }: { lines: Line[]; height: number; loaded: boolean; onOpen: (p: string) => void; action?: ComponentChildren }) {
+  const [all, setAll] = useState(false);
+  const avail = height - HEAD_H - ATTN_PAD;
+  // 入る行数を数える（まとまりの見出しの高さも入れる。「ほか N件」の1行を残す）
+  let used = 0;
+  let fit = 0;
+  let prev = "";
+  for (const l of lines) {
+    const h = ATTN_ROW_H + (l.group !== prev ? GROUP_H : 0);
+    if (used + h > avail - (fit + 1 < lines.length ? ATTN_ROW_H : 0)) break;
+    used += h;
+    fit++;
+    prev = l.group ?? "";
+  }
+  const over = !all && fit < lines.length;
+  const shown = over ? lines.slice(0, fit) : lines;
+  const body: ComponentChildren[] = [];
+  shown.forEach((l, k) => {
+    if (k === 0 || shown[k - 1].group !== l.group)
+      body.push(
+        <li class="group" key={`g:${l.group}`}>
+          {l.group}
+          <span class="n">{lines.filter((x) => x.group === l.group).length}</span>
+        </li>,
+      );
+    body.push(<Row key={l.item.path} line={l} onOpen={onOpen} />);
+  });
+  return (
+    <section class="block attention">
+      <h2 title={RULE_OF.attention.join("\n")}>
+        先に片づける
+        <span class="n">{lines.length}</span>
+        {all && fit < lines.length && (
+          <button class="fold" onClick={() => setAll(false)}>
+            たたむ
+          </button>
+        )}
+        {action}
+      </h2>
+      {loaded && lines.length === 0 && <p class="empty">ありません</p>}
+      <ul class={`rows${all ? " all" : ""}`} style={all ? { maxHeight: `${Math.max(avail, ATTN_ROW_H)}px` } : undefined}>
+        {body}
+        {over && (
+          <li class="row more">
+            <button onClick={() => setAll(true)}>ほか {lines.length - shown.length}件を表示</button>
+          </li>
+        )}
+      </ul>
+    </section>
   );
 }
 

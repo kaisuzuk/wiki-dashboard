@@ -285,17 +285,44 @@ export function todayTasks(items: Item[], today: string): Item[] {
     .sort((a, b) => rank(a) - rank(b) || (a.due ?? "9999").localeCompare(b.due ?? "9999") || a.title.localeCompare(b.title));
 }
 
-/** ホームの1行：題名と、その行で言いたいこと（理由・期限など）。warn は注意の色で出す。 */
-export type Line = { item: Item; note: string; warn: boolean };
+/**
+ * ホームの1行。note は全文（マウスを置くと出す）。行には題名・sub（薄い補足）・right（右端の期限など）を出す。
+ * level は right の強さ（late＝注意の色、soon＝太字）。group は先に片づけるのまとまり。
+ */
+export type Line = { item: Item; note: string; warn: boolean; sub?: string; right?: string; level?: "late" | "soon"; group?: string };
 export type Triage = {
   /** 今日やる：今日のタスク。止まっているものは理由を出す */
   today: Line[];
-  /** 先に片づける：期限切れ・要確認・停滞のうち、今日やるに入っていないもの。理由はまとめて1行 */
+  /** 先に片づける：期限切れ・要確認・停滞のうち、今日やるに入っていないもの。理由のまとまり（group）の順 */
   attention: Line[];
   /** 待っているもの（先に片づけるに入ったものは除く） */
   waiting: Line[];
   projects: Entry[];
 };
+
+/** 期限を今日からの日数で短く（4日超過・今日まで・明日まで・あと3日・12/20） */
+export function relDue(i: Item, today: string): { text: string; level?: "late" | "soon" } {
+  const d = daysBetween(today, i.due!);
+  const t = i.dueTentative ? "（仮）" : "";
+  if (d < 0) return { text: `${-d}日超過${t}`, level: "late" };
+  if (d === 0) return { text: `今日まで${t}`, level: "late" };
+  if (d === 1) return { text: `明日まで${t}`, level: "soon" };
+  if (d <= DAYS.due) return { text: `あと${d}日${t}`, level: d <= 3 ? "soon" : undefined };
+  return { text: dueLabel(i) };
+}
+
+/** 先に片づけるのまとまり（この順に並べる） */
+export const GROUPS = ["期限切れ", "今日が期限", "止まっている", "確認日が来た待ち", "動きのない待ち", "予定日を過ぎた", "状態が読めない", "日付が読めない"] as const;
+
+/** 要確認のいちばんの理由のまとまりと、右端に出す短い値 */
+function checkKind(i: Item, today: string): { group: string; right: string } {
+  if (!i.statusRaw) return { group: "状態が読めない", right: "未記入" };
+  if (!i.status) return { group: "状態が読めない", right: `「${i.statusRaw}」` };
+  if (i.status === "waiting" && i.followUp && i.followUp <= today) return { group: "確認日が来た待ち", right: md(i.followUp) };
+  if (i.status === "waiting" && !i.followUp) return { group: "動きのない待ち", right: `${daysBetween(i.lastActive, today)}日` };
+  if (i.status === "planned" && i.planned && i.planned < today) return { group: "予定日を過ぎた", right: md(i.planned) };
+  return { group: "日付が読めない", right: "" };
+}
 
 /**
  * 6区分を「今日やる／先に片づける／待っているもの／動いている案件」に整理する。1件は1か所にだけ出す。
@@ -306,28 +333,40 @@ export function triage(items: Item[], today: string): Triage {
 
   const today_: Line[] = todayTasks(items, today).map((i) => {
     const st = stalled.get(i.path);
-    if (st) return { item: i, note: st.note, warn: true };
-    const parts = [i.status === "done" ? "完了" : i.status === "doing" ? "進行中" : i.planned === today ? "予定日が今日" : i.status ? STATUS_LABEL[i.status] : ""];
-    if (i.due) parts.push(i.due === today ? (i.dueTentative ? "今日が仮の期限" : "今日が期限") : `期限 ${dueLabel(i)}`);
-    if (i.loggedToday) parts.push("今日 記録あり");
-    return { item: i, note: parts.filter(Boolean).join("　"), warn: i.due === today };
+    const subs = [i.status === "done" ? "完了" : i.status === "planned" && i.planned === today ? "予定日が今日" : i.status && i.status !== "doing" ? STATUS_LABEL[i.status] : ""];
+    if (i.loggedToday) subs.push("今日 記録あり");
+    const sub = subs.filter(Boolean).join("　");
+    const due = i.due && i.status !== "done" ? relDue(i, today) : null;
+    const parts = [i.status === "doing" ? "進行中" : sub, due ? `期限 ${dueLabel(i)}` : ""];
+    if (st) return { item: i, note: [st.note, ...parts].filter(Boolean).join("　"), warn: true, sub, right: `${st.days}日止まっている`, level: "late" as const };
+    return { item: i, note: parts.filter(Boolean).join("　"), warn: due?.level === "late", sub, right: due?.text ?? "", level: due?.level };
   });
   const shown = new Set(today_.map((l) => l.item.path));
 
-  const reasons = new Map<string, { item: Item; why: string[]; rank: number }>();
-  const add = (e: Entry, why: string, rank: number) => {
+  type R = { item: Item; why: string[]; rank: number; group: string; right: string };
+  const reasons = new Map<string, R>();
+  const add = (e: Entry, why: string, rank: number, group: string, right: string) => {
     if (shown.has(e.item.path)) return;
-    const r = reasons.get(e.item.path) ?? { item: e.item, why: [], rank };
+    const r = reasons.get(e.item.path);
+    if (!r) return void reasons.set(e.item.path, { item: e.item, why: [why], rank, group, right });
     r.why.push(why);
-    r.rank = Math.min(r.rank, rank);
-    reasons.set(e.item.path, r);
+    if (rank < r.rank) Object.assign(r, { rank, group, right });
   };
-  for (const e of sec.due) if ((e.days ?? 1) <= 0) add(e, e.days === 0 ? (e.item.dueTentative ? "今日が仮の期限" : "今日が期限") : e.item.dueTentative ? `仮の期限を${-e.days!}日過ぎた` : `期限を${-e.days!}日過ぎた`, 0);
-  for (const e of sec.stalled) add(e, e.note, 1);
-  for (const e of sec.check) add(e, e.note, 2);
+  for (const e of sec.due)
+    if ((e.days ?? 1) <= 0)
+      add(
+        e,
+        e.days === 0 ? (e.item.dueTentative ? "今日が仮の期限" : "今日が期限") : e.item.dueTentative ? `仮の期限を${-e.days!}日過ぎた` : `期限を${-e.days!}日過ぎた`,
+        0,
+        e.days === 0 ? "今日が期限" : "期限切れ",
+        dueLabel(e.item),
+      );
+  for (const e of sec.stalled) add(e, e.note, 1, "止まっている", `${e.days}日`);
+  for (const e of sec.check) add(e, e.note, 2, ...(Object.values(checkKind(e.item, today)) as [string, string]));
+  const g = (x: string) => (GROUPS as readonly string[]).indexOf(x);
   const attention = [...reasons.values()]
-    .sort((a, b) => a.rank - b.rank || (a.item.due ?? "9999").localeCompare(b.item.due ?? "9999") || a.item.title.localeCompare(b.item.title))
-    .map((r) => ({ item: r.item, note: r.why.join("、"), warn: true }));
+    .sort((a, b) => g(a.group) - g(b.group) || (a.item.due ?? "9999").localeCompare(b.item.due ?? "9999") || a.item.title.localeCompare(b.item.title))
+    .map((r) => ({ item: r.item, note: r.why.join("、"), warn: true, group: r.group, right: r.right }));
   const flagged = new Set(reasons.keys());
 
   const waiting = sec.waiting
@@ -336,7 +375,34 @@ export function triage(items: Item[], today: string): Triage {
       item: e.item,
       note: `${e.item.waitingFor || "待ちの相手が未記入"}${e.item.followUp ? `　確認日 ${md(e.item.followUp)}` : `　${e.days}日 動きなし`}`,
       warn: false,
+      sub: e.item.waitingFor || "相手が未記入",
+      right: e.item.followUp ? `${md(e.item.followUp)} 確認` : `${e.days}日 動きなし`,
     }));
 
   return { today: today_, attention, waiting, projects: sec.projects };
+}
+
+/**
+ * 次の一手の候補：今日やるのうち、完了していないタスクを次の順に並べる。
+ * 期限を過ぎた（過ぎた日数が多い順）→ 期限が今日・明日 → 進行中で期限があるもの（近い順）→ 予定日が今日 → 期限のない進行中。
+ * 同じ順位では最後に手を動かした日が新しいものを先にする。skip（記録中の作業）に当たるものは除く。
+ */
+export function nextUp(lines: Line[], today: string, skip: (i: Item) => boolean = () => false): Line[] {
+  const rank = (i: Item) => {
+    if (i.due && i.due < today) return 0;
+    if (i.due && i.due <= addDays(today, 1)) return 1;
+    if (i.status === "doing" && i.due) return 2;
+    if (i.status === "planned" && i.planned === today) return 3;
+    if (i.status === "doing") return 4;
+    return 5;
+  };
+  return lines
+    .filter((l) => (l.item.status === "doing" || l.item.status === "planned") && !skip(l.item))
+    .sort(
+      (a, b) =>
+        rank(a.item) - rank(b.item) ||
+        (rank(a.item) <= 2 ? (a.item.due ?? "").localeCompare(b.item.due ?? "") : 0) ||
+        b.item.lastActive.localeCompare(a.item.lastActive) ||
+        a.item.title.localeCompare(b.item.title),
+    );
 }
