@@ -47,22 +47,20 @@ type View = Groups & {
   /** 変更と履歴のどれを見ているか */
   gitView?: GitView;
   termTab?: string | null;
-  /** 右のグループを全幅にするか（書かなければ、比較タブのときだけ全幅） */
-  wide?: boolean;
 };
 
-/** ターミナルとノートの並べ方：左右・上下・1つ（どちらか一方を全体に出す） */
-type Arrange = "row" | "col" | "one";
-const ARRANGES: { id: Arrange; label: string; title: string }[] = [
-  { id: "row", label: "左右", title: "ターミナルとノートを左右に並べる" },
-  { id: "col", label: "上下", title: "ノートを上、ターミナルを下に並べる" },
-  { id: "one", label: "1つ", title: "ターミナルかノートの一方だけを出す" },
+/** 分割の向き：左右・上下 */
+type Arrange = "row" | "col";
+const ARRANGES: { id: Arrange | null; label: string; title: string }[] = [
+  { id: null, label: "分割なし", title: "1つのタブの段にまとめる" },
+  { id: "row", label: "左右", title: "左右に分割する" },
+  { id: "col", label: "上下", title: "上下に分割する" },
 ];
 
 type Layout = {
   right: boolean;
   arrange?: Arrange;
-  /** 上下に並べたときのノートの高さ（%） */
+  /** 上下に分割したときの上の高さ（%） */
   colRatio?: number;
   /** 右の「AI の作業」パネル */
   ai?: boolean;
@@ -137,7 +135,7 @@ export function App() {
   const showTerm = (l: Layout, termTab?: string): Layout => {
     const w = l.views[WIKI] ?? emptyView(WIKI);
     const v = termTab ? { ...w, termTab } : w;
-    return { ...l, current: WIKI, views: { ...l.views, [WIKI]: { ...groups.show(v, 0, TERMINAL, FIXED), wide: false } } };
+    return { ...l, current: WIKI, views: { ...l.views, [WIKI]: groups.show(v, 0, TERMINAL, FIXED) } };
   };
 
   /** 外の作業が終わったら（ai_cli.py done）：Wiki に戻り、報告を受け取った親の AI のターミナルを開く */
@@ -213,8 +211,9 @@ export function App() {
     if (!ok) setNotice({ text: "作業記録を始められませんでした", warn: true });
   };
 
-  /** Wiki のノートや比較・ホームを右のグループに開く（左はターミナル）。左に移したタブならそこで出す */
-  const showRight = (v: View, id: string): View => (v.tabs.includes(id) ? groups.show(v, 0, id, FIXED) : { ...groups.show(v, 1, id, FIXED), wide: undefined });
+  /** 開いているタブならそのグループで出し、なければ選んでいる側に開く */
+  const showRight = (v: View, id: string): View =>
+    v.tabs2?.includes(id) ? groups.show(v, 1, id, FIXED) : v.tabs.includes(id) ? groups.show(v, 0, id, FIXED) : groups.open(v, id, FIXED);
   const openFile = (path: string) =>
     setLayout((l) => ({ ...l, current: WIKI, views: { ...l.views, [WIKI]: showRight(l.views[WIKI] ?? emptyView(WIKI), path) } }));
   const openBeside = openFile;
@@ -229,18 +228,31 @@ export function App() {
         const s = parseDiffTab(t);
         return !!s && s.kind === spec.kind && s.path === spec.path;
       };
-      const next = groups.isSplit(v) || v.tabs.some(same) ? groups.replaceOrOpen(groups.focusGroup(v, 1), id, same, FIXED) : showRight(v, id);
-      return { ...l, current: WIKI, views: { ...l.views, [WIKI]: { ...next, wide: undefined } } };
+      return { ...l, current: WIKI, views: { ...l.views, [WIKI]: groups.replaceOrOpen(v, id, same, FIXED) } };
     });
   };
 
   const split = groups.isSplit(view);
   /** 右を全幅にしているか（比較タブは初めから全幅。ターミナルを出すと並べる） */
   const arrange: Arrange = layout.arrange ?? "row";
-  const wide = split && arrange === "row" && (view.wide ?? !!parseDiffTab(groups.activeOf(view, 1)));
+  /** 分割なし・左右・上下を選ぶ。分割するときは、ターミナル以外の今のタブ（なければ最後のタブ）をもう一方に移す。分割なしは右のタブを左にまとめる */
+  const pickArrange = (dir: Arrange | null) =>
+    setLayout((l) => {
+      const v = l.views[WIKI] ?? emptyView(WIKI);
+      let next: View = v;
+      if (dir === null) {
+        if (groups.isSplit(v)) {
+          const { tabs2 = [], active2: _a, ...rest } = v;
+          next = { ...rest, tabs: [...v.tabs, ...tabs2.filter((t) => !v.tabs.includes(t))], active: groups.focusedActive(v) || v.active, focus: 0 };
+        }
+      } else if (!groups.isSplit(v)) {
+        const others = v.tabs.filter((t) => t !== FIXED);
+        const pick = v.active !== FIXED && others.includes(v.active) ? v.active : others[others.length - 1];
+        if (pick) next = groups.move(v, pick, 0, 1, FIXED);
+      }
+      return { ...l, arrange: dir ?? l.arrange, views: { ...l.views, [WIKI]: next } };
+    });
   const focus: Group = groups.focusOf(view);
-  /** 全体に出すグループ（1つのときは選んでいる側、左右で広げたときは右） */
-  const only: Group | null = !split ? null : arrange === "one" ? focus : wide ? 1 : null;
   const shown = groups.focusedActive(view);
   const shownRight = groups.activeOf(view, 1) || (view.active === HOME ? HOME : "");
   const activeSpec = parseDiffTab(shown);
@@ -414,7 +426,7 @@ export function App() {
         updateView(id, (v) => (groups.focusedActive(v) === TERMINAL ? v : groups.splitActive(v, FIXED)));
       } else if (g !== null) {
         e.preventDefault();
-        updateView(id, (v) => ({ ...groups.focusGroup(v, g), ...(g === 0 ? { wide: false } : {}) }));
+        updateView(id, (v) => groups.focusGroup(v, g));
         focusEditor(g);
       }
     };
@@ -484,22 +496,6 @@ export function App() {
         setCurrentView((v) => groups.move(v, d.id, d.from, how === "split" ? 1 : g, homeTab));
       }}
       actions={<>
-        {arrange === "one" && split && g === 0 && (
-          <button class="btn small" title="ノートに切り替える（Ctrl/⌘+2）" onClick={() => setCurrentView((v) => groups.focusGroup(v, 1))}>
-            {tabLabelOf(groups.activeOf(view, 1))} ›
-          </button>
-        )}
-        {arrange === "one" && split && g === 1 && (
-          <button class="btn small" title="ターミナルに切り替える（Ctrl/⌘+1）" onClick={toggleTerm}>
-            ‹ ターミナル
-          </button>
-        )}
-        {g === 1 && arrange === "row" && (
-          <button class="btn small" aria-pressed={wide} title={wide ? "ターミナルと並べる" : "ターミナルを隠して広げる"}
-            onClick={() => setCurrentView((v) => ({ ...v, wide: !wide }))}>
-            {wide ? "並べる" : "広げる"}
-          </button>
-        )}
         {(g === 1 || !split) && <button class="btn small" aria-pressed={groups.tabsOf(view, 1).includes(BROWSER_PANE) || view.tabs.includes(BROWSER_PANE)}
           onClick={() => setCurrentView((v) => (v.tabs.includes(BROWSER_PANE) ? groups.show(v, 0, BROWSER_PANE, homeTab) : groups.show(v, 1, BROWSER_PANE, homeTab)))}>
           ブラウザ
@@ -544,7 +540,7 @@ export function App() {
         <span class="fill" />
         <span class="arrange" role="group" aria-label="並べ方">
           {ARRANGES.map((a) => (
-            <button key={a.id} class={`toggle${arrange === a.id ? " on" : ""}`} title={a.title} onClick={() => setLayout((l) => ({ ...l, arrange: a.id }))}>
+            <button key={a.label} class={`toggle${(split ? arrange : null) === a.id ? " on" : ""}`} title={a.title} onClick={() => pickArrange(a.id)}>
               {a.label}
             </button>
           ))}
@@ -605,10 +601,10 @@ export function App() {
             </div>
           )}
           {arrange === "col" ? (
-            <EditorSplit dir="col" left={split ? editorGroup(1) : editorGroup(0)} right={split ? editorGroup(0) : undefined}
+            <EditorSplit dir="col" left={editorGroup(0)} right={split ? editorGroup(1) : undefined}
               ratio={layout.colRatio ?? 55} onRatio={(colRatio) => setLayout((l) => ({ ...l, colRatio }))} />
           ) : (
-            <EditorSplit left={editorGroup(0)} right={split ? editorGroup(1) : undefined} ratio={view.splitRatio ?? 50} only={only}
+            <EditorSplit left={editorGroup(0)} right={split ? editorGroup(1) : undefined} ratio={view.splitRatio ?? 50}
               onRatio={(splitRatio) => setCurrentView((v) => ({ ...v, splitRatio }))} />
           )}
         </div>
