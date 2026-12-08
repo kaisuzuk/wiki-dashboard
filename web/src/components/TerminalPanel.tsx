@@ -1,3 +1,4 @@
+import { useAi } from "../ai";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Terminal } from "@xterm/xterm";
@@ -43,6 +44,7 @@ type Props = {
 
 /** ターミナル：設定ファイルで決めたコマンド（Claude Code・Copilot CLI など）をタブで切り替える。下部パネルかエディタのタブに置く */
 export function TerminalPanel({ open, place, height, active, onActive, onHeight, onClose, onMove, actions, side, onOpenFile }: Props) {
+  const ai = useAi();
   const [items, setItems] = useState<TermState[]>([]);
   const [wiki, setWiki] = useState("");
   const [confirm, setConfirm] = useState(false);
@@ -93,6 +95,11 @@ export function TerminalPanel({ open, place, height, active, onActive, onHeight,
               <button key={t.id} class={`term-tab${t.id === current?.id ? " on" : ""}`} onClick={() => onActive(t.id)}>
                 <span class={`term-dot ${dot(t)}`} />
                 {t.name}
+                {ai.find((a) => a.term === t.id && a.state === "waiting") ? (
+                  <span class="term-ai waiting">許可待ち</span>
+                ) : ai.find((a) => a.term === t.id && a.state === "running") ? (
+                  <span class="term-ai">応答中</span>
+                ) : null}
               </button>
             ))}
           </nav>

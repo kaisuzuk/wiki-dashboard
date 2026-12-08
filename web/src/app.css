@@ -847,3 +847,6 @@ body.resizing-x iframe, body.resizing-x .xterm { pointer-events: none; }
 .np-ask-sent { font-size: 12px; color: var(--sub); }
 .np-ask-sent.warn { color: var(--warn); }
 .term-place .term-btn { padding: 2px 6px; }
+.now-idle .np-next { padding: 0 0 6px; border: 0; }
+.term-ai { margin-left: 6px; padding: 0 6px; border-radius: 8px; font-size: 11px; background: #2b4a8a; color: #dbe6ff; }
+.term-ai.waiting { background: var(--warn); color: #fff; }

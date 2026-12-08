@@ -5,10 +5,11 @@ import { useAi } from "../ai";
 import { autoFocus } from "../focus";
 import { changeToday, startWork } from "../recordWork";
 import { RelatedInput } from "./RelatedInput";
+import { NextUpRow } from "./NextUp";
 import { setMain, setPaused, useWorkState, type Paused } from "../workState";
 import { baseTitle, fromMin, hhmm, parseLog, running, INTERRUPT, isInterrupt, startEntry, stopEntry, toMin, unfilled, ymd, type LogBlock } from "../worklog";
 
-type Props = { text: string | null; now: Date };
+type Props = { text: string | null; now: Date; onOpen: (path: string) => void; onHome: () => void };
 type Form = { kind: "interrupt"; memo: string; note: string };
 
 const duration = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}時間${m % 60}分` : `${m}分`);
@@ -17,7 +18,7 @@ export const asPaused = (b: LogBlock, at: string): Paused => ({
   title: baseTitle(b.title), meeting: b.meeting, related: b.related && b.related !== "なし" ? b.related : null, at, day: ymd(new Date()),
 });
 
-export function NowCard({ text, now }: Props) {
+export function NowCard({ text, now, onOpen, onHome }: Props) {
   const block = text ? running(text) : null;
   const last = text ? parseLog(text).filter((b) => b.end !== null).sort((a, b) => toMin(a.end!) - toMin(b.end!)).pop() ?? null : null;
   const { main } = useWorkState();
@@ -142,7 +143,7 @@ export function NowCard({ text, now }: Props) {
 
   const body = !block ? (
     <div class="now-idle">
-      <div class="now-idle-title">記録していません</div>
+      <NextUpRow onOpen={onOpen} onHome={onHome} />
       <div class="now-start">
         <RelatedInput
           placeholder="作業名・タスクを探す"
