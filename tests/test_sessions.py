@@ -168,3 +168,30 @@ def test_install(tmp_path, monkeypatch):
     assert data["hooks"]["Stop"][1]["hooks"][0]["command"].endswith("session_log.py hook claude")
     assert "note --title" in (home / ".claude/skills/work-log/SKILL.md").read_text(encoding="utf-8")
     assert (home / ".copilot/skills/work-log/SKILL.md").is_file()
+
+
+def test_copilot_events_and_windows_path(tmp_path, monkeypatch, sessions_dir):
+    r = repo(tmp_path)
+    monkeypatch.setattr(sl, "now", Clock(dt.datetime.combine(dt.date.today(), dt.time(10, 0))))
+    sl.hook("copilot", {"hookEventName": "userPromptSubmitted", "sessionId": "cp1", "cwd": str(r)})
+    sl.hook("copilot", {"hookEventName": "agentStop", "sessionId": "cp1", "cwd": str(r)})
+    [f] = files(sessions_dir)
+    assert sl.read(f)["fields"]["終了"].endswith("10:00") and sl.read(f)["fields"]["AI"] == "copilot"
+    assert sl.local_path("C:\\Users\\me\\src\\app") == "/mnt/c/Users/me/src/app"
+    assert sl.local_path("/home/me") == "/home/me"
+
+
+def test_install_windows(tmp_path, monkeypatch):
+    home, win = tmp_path / "home", tmp_path / "win"
+    home.mkdir()
+    win.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("COPILOT_HOME", raising=False)
+    assert sl.main(["install", "--windows-home", str(win)]) == 0
+    for h in (home / ".copilot", win / ".copilot"):
+        data = json.loads((h / "hooks/wikidash-log.json").read_text(encoding="utf-8"))
+        assert set(data["hooks"]) == {"userPromptSubmitted", "agentStop"}
+        assert (h / "skills/work-log/SKILL.md").is_file()
+    cmd = json.loads((win / ".copilot/hooks/wikidash-log.json").read_text(encoding="utf-8"))["hooks"]["agentStop"][0]["command"]
+    assert cmd.startswith("wsl.exe -e ") and cmd.endswith("session_log.py hook copilot")
+    assert "wsl.exe -e " in (win / ".copilot/skills/work-log/SKILL.md").read_text(encoding="utf-8")

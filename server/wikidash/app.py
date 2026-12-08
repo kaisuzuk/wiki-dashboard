@@ -198,8 +198,7 @@ def copilot_hooks(port: int) -> Path | None:
     home = Path(os.environ.get("COPILOT_HOME", "~/.copilot")).expanduser()
     hook = Path(__file__).with_name("claude_hook.py")
     command = f"{shlex.quote(sys.executable)} {shlex.quote(str(hook))} {port} copilot"
-    log_cmd = f"{shlex.quote(sys.executable)} {shlex.quote(str(Path(__file__).with_name('session_log.py')))} hook copilot"
-    entry = [{"type": "command", "bash": command, "timeoutSec": 30}, {"type": "command", "bash": log_cmd, "timeoutSec": 10}]
+    entry = [{"type": "command", "bash": command, "timeoutSec": 30}]
     path = home / "hooks" / "wikidash.json"
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

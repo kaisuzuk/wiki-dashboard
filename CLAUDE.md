@@ -207,7 +207,7 @@ STEP 0（現行機能の再現）を8つのマイルストーンで作り、旧�
 ### ダッシュボードの外の作業（`server/wikidash/session_log.py`・`sessions.py`、`docs/outside-work.md`）
 
 - Wiki の外で AI と行う作業は、その AI が共通の場所（`~/.local/state/wikidash/sessions/<日付>/HHMM-<リポジトリ>-<セッション>.md`、`WIKIDASH_SESSIONS`・設定の `[sessions] dir`）に1作業1ファイルで書く。冒頭の箇条書き（リポジトリ・場所・AI・セッション・開始・終了・関連・状態・取り込み）と「## 進捗」「## 残課題」。
-- 開始と終了の時刻はユーザー共通のフック（`session_log.py hook`。Claude Code は `session_log.py install` で `~/.claude/settings.json` に足し、Copilot CLI はダッシュボードが置く `~/.copilot/hooks/wikidash.json`）が書く。前の応答の終わりから `GAP`（30分）あいた指示は別の作業にする。作業名・進捗・残課題はスキル `work-log`（`install` で `~/.claude/skills`・`~/.copilot/skills` に置く）に従って AI が `session_log.py note` で書く。フックのない AI は `start` と `note --done`。
+- 開始と終了の時刻はユーザー共通のフック（`session_log.py hook`。`session_log.py install` で Claude Code は `~/.claude/settings.json` に足し、Copilot（CLI・VSCode）は `~/.copilot/hooks/wikidash-log.json`（userPromptSubmitted・agentStop）。`--windows` で Windows 側の VSCode の Copilot にも `wsl.exe` 経由のフックを置き、Windows のパスは `/mnt/<ドライブ>/…` に直す）が書く。前の応答の終わりから `GAP`（30分）あいた指示は別の作業にする。作業名・進捗・残課題はスキル `work-log`（`install` で `~/.claude/skills`・`~/.copilot/skills`、`--windows` で Windows 側にも置く）に従って AI が `session_log.py note` で書く。フックのない AI は `start` と `note --done`。
 - ダッシュボードは1分ごと（`SESSIONS_EVERY`）に、書き終わったもの（応答の終わりから `GAP`、`--done`、`STALE`（4時間）たっても終わりが来ない）を、開始した日の Daily の作業ログに開始時刻の順で `### HH:MM〜HH:MM リポジトリ名：作業名` と関連・進捗・残課題で書き、ファイルに `- 取り込み:` を付ける。関連は AI が書いた Wiki のパス、なければ案件 README の冒頭の `- リポジトリ:` が合う案件。作業フォルダーが Wiki の中のものは取り込まない。`[sessions] import = false` で止める。
 - AI と一緒にやらない作業は、つぶやきで残して Wiki の Claude との整理で実績にする。
 

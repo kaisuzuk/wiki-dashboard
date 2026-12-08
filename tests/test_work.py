@@ -114,7 +114,6 @@ def test_copilot_hooks_file(tmp_path, monkeypatch, wiki):
     data = orjson.loads(p.read_bytes())
     assert p == tmp_path / "cp/hooks/wikidash.json"
     assert set(data["hooks"]) == {"UserPromptSubmit", "Stop"} and data["hooks"]["Stop"][0]["bash"].endswith("8765 copilot")
-    assert data["hooks"]["Stop"][1]["bash"].endswith("session_log.py hook copilot")
 
 
 def test_copilot_turn_is_labeled(make, wiki):

@@ -2,7 +2,7 @@
 
 リポジトリの作業は VSCode の Claude や Copilot など、ダッシュボードの外で AI と行う。その AI が、作業ごとに1つの小さな Markdown を共通の場所に書き、ダッシュボードがそれを Daily の作業ログに取り込む。Wiki の Claude への報告は要らない。
 
-- 開始と終了の時刻：ユーザー共通のフック（Claude Code・Copilot CLI）が自動で書く。最初の指示が開始、応答の終わりが終了。前の応答の終わりから30分（`session_log.py` の `GAP`）あいた指示は別の作業にする。
+- 開始と終了の時刻：ユーザー共通のフック（Claude Code・Copilot CLI・VSCode の Copilot）が自動で書く。最初の指示が開始、応答の終わりが終了。前の応答の終わりから30分（`session_log.py` の `GAP`）あいた指示は別の作業にする。
 - 作業名・進捗・残課題：ユーザー共通のスキル `work-log` に従って AI が書く。
 - AI と一緒にやらない作業は、つぶやき（`- HH:MM 内容`）で残し、Wiki の Claude との整理で実績にする。
 
@@ -11,12 +11,14 @@
 ダッシュボードと同じ WSL（Mac では同じ Mac）で実行する。
 
 ```bash
-python3 <ダッシュボード>/server/wikidash/session_log.py install
+python3 <ダッシュボード>/server/wikidash/session_log.py install            # WSL・Mac の AI
+python3 <ダッシュボード>/server/wikidash/session_log.py install --windows  # Windows 側の VSCode の Copilot にも入れる（WSL で実行）
 ```
 
-- Claude Code のユーザー設定 `~/.claude/settings.json` に、UserPromptSubmit・Stop のフックを足す（ほかの設定は残す。2回実行しても重ならない）。
-- スキル `work-log` を `~/.claude/skills/work-log/SKILL.md` と `~/.copilot/skills/work-log/SKILL.md`（`COPILOT_HOME` があればその下）に置く。
-- Copilot CLI のフックは、ダッシュボードが起動時に置く `~/.copilot/hooks/wikidash.json` に入っている。
+- Claude Code：ユーザー設定 `~/.claude/settings.json` に UserPromptSubmit・Stop のフックを足す（ほかの設定は残す。2回実行しても重ならない）。スキルは `~/.claude/skills/work-log/SKILL.md`。
+- Copilot（Copilot CLI と、WSL につないだ VSCode）：`~/.copilot/hooks/wikidash-log.json`（userPromptSubmitted・agentStop）とスキル `~/.copilot/skills/work-log/SKILL.md`（`COPILOT_HOME` があればその下）。
+- Windows 側の VSCode の Copilot（`--windows`）：Windows のユーザーフォルダーの `.copilot/hooks/wikidash-log.json` とスキル。フックとスキルのコマンドは `wsl.exe -e <WSL の python3> session_log.py …` で WSL の Python を呼び、記録は WSL の共通の場所に書く。Windows の作業フォルダー（`C:\…`）は `/mnt/c/…` として扱う。ユーザーフォルダーが見つからないときは `--windows-home /mnt/c/Users/<名前>`。
+- VSCode のフックはプレビューの機能で、組織の設定で止められていることがある。フックが動かないときも、スキルに従って AI が `start` と `note --done` を書けば記録できる。
 
 ## 共通の場所
 
@@ -56,7 +58,7 @@ sessions/2026-12-08/1405-search-api-abcdef12.md
 python3 <ダッシュボード>/server/wikidash/session_log.py note --title "検索の改修" --summary "並び順を直した" --left "速さを測る" [--related 3_tasks/検索APIの改修.md]
 # 作業を終える
 python3 <ダッシュボード>/server/wikidash/session_log.py note --done
-# フックのない AI（VSCode の Copilot のチャットなど）が作業を始める
+# フックのない AI が作業を始める
 python3 <ダッシュボード>/server/wikidash/session_log.py start --title "検索の改修"
 ```
 

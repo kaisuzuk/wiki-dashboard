@@ -3,14 +3,15 @@
 標準ライブラリだけで動かす。ダッシュボードが止まっていても書ける。ダッシュボードは書き終わったファイルを Daily の作業ログに取り込む（sessions.py）。
 
     python session_log.py hook [claude|copilot]
-        Claude Code・Copilot CLI のフック（UserPromptSubmit・Stop）。フックの JSON を標準入力で受け取る。
+        Claude Code・Copilot（CLI・VSCode）のフック（UserPromptSubmit・Stop、Copilot は userPromptSubmitted・agentStop）。フックの JSON を標準入力で受け取る。
         最初の指示で作業のファイルを作り、応答の終わりごとに終了時刻を書く。前の応答の終わりから GAP 分あいた指示は別の作業にする。
     python session_log.py note --title <作業名> [--summary <進捗>|-] [--left <残課題>] [--related <Wiki のパス>] [--done]
         AI がスキルに従って、作業名と、何をしたか（進捗）・残っていること（残課題）を書く。--done で作業を終える。
     python session_log.py start [--title <作業名>]
-        フックのない AI（VSCode の Copilot のチャットなど）が作業の始まりを書く。終わりは note --done。
-    python session_log.py install
-        Claude Code のユーザー設定（~/.claude/settings.json）にフックを足し、スキル work-log を ~/.claude/skills と ~/.copilot/skills に置く。
+        フックのない AI が作業の始まりを書く。終わりは note --done。
+    python session_log.py install [--windows]
+        Claude Code のユーザー設定（~/.claude/settings.json）と Copilot のユーザーのフック（~/.copilot/hooks/wikidash-log.json）を入れ、
+        スキル work-log を ~/.claude/skills と ~/.copilot/skills に置く。--windows で Windows 側の VSCode の Copilot（%USERPROFILE%\\.copilot）にも入れる。
 
 置き場所は環境変数 WIKIDASH_SESSIONS、なければ ~/.local/state/wikidash/sessions。
 ファイルは <置き場所>/YYYY-MM-DD/HHMM-<リポジトリ>-<セッション>.md。冒頭の箇条書き（`- 項目: 値`）と「## 進捗」「## 残課題」。
@@ -24,6 +25,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 
@@ -32,6 +34,10 @@ STALE = 4 * 60  # 分。応答の終わりが来ないまま（Ctrl+C など）�
 FIELDS = ("リポジトリ", "場所", "AI", "セッション", "開始", "終了", "関連", "状態", "取り込み")
 TIME_FMT = "%Y-%m-%d %H:%M"
 SKILL_NAME = "work-log"
+# フックの名前（Claude Code の形と、Copilot（CLI・VSCode）の形）
+EVENTS = {"UserPromptSubmit": "UserPromptSubmit", "userPromptSubmitted": "UserPromptSubmit",
+          "Stop": "Stop", "agentStop": "Stop"}
+COPILOT_EVENTS = ("userPromptSubmitted", "agentStop")
 
 
 def root() -> Path:
@@ -42,9 +48,17 @@ def now() -> dt.datetime:
     return dt.datetime.now().replace(second=0, microsecond=0)
 
 
+def local_path(cwd: str) -> str:
+    """Windows のパス（C:\\Users\\…、Windows 側の VSCode のフックから届く）を WSL のパス（/mnt/c/Users/…）にする。"""
+    m = re.match(r"^([A-Za-z]):[\\/](.*)$", cwd)
+    if m and os.sep == "/":
+        return f"/mnt/{m.group(1).lower()}/" + m.group(2).replace("\\", "/")
+    return cwd
+
+
 def repo_of(cwd: str | Path) -> Path:
     """作業フォルダーのリポジトリ（.git のあるフォルダー）。なければ作業フォルダーそのもの。"""
-    p = Path(cwd).resolve()
+    p = Path(local_path(str(cwd))).resolve()
     for d in (p, *p.parents):
         if (d / ".git").exists():
             return d
@@ -158,12 +172,11 @@ def open_for(base: Path, at: dt.datetime, *, session: str | None = None, repo: P
 # --- コマンド ---
 
 def hook(agent: str, data: dict) -> None:
-    event = data.get("hook_event_name") or data.get("hookEventName")
+    event = EVENTS.get(str(data.get("hook_event_name") or data.get("hookEventName") or ""), "")
     session = str(data.get("session_id") or data.get("sessionId") or "")
     cwd = data.get("cwd") or os.getcwd()
-    if not session:
-        return
     base, at, repo = root(), now(), repo_of(cwd)
+    session = session or f"{agent}-{slug(repo.name)}"  # セッションの id が来ないときはリポジトリごとに1つ
     cur = open_for(base, at, session=session)
     if event == "UserPromptSubmit":
         if cur is None:
@@ -239,11 +252,36 @@ description: リポジトリなど Wiki の外で行った作業を、Wiki ダ�
 
 ## フックがない AI のとき
 
-VSCode の Copilot のチャットのように開始・終了の時刻を自動で書けないときは、作業を始めるときに `{command} start --title "<作業名>"` を実行し、終えるときに `note --done` で書く。
+開始・終了の時刻をフックで書けない AI のときは、作業を始めるときに `{command} start --title "<作業名>"` を実行し、終えるときに `note --done` で書く。
 """
 
 
-def install(_: argparse.Namespace) -> int:
+def windows_home() -> Path | None:
+    """WSL から見た Windows のユーザーフォルダー（/mnt/c/Users/…）。"""
+    try:
+        out = subprocess.run(["cmd.exe", "/c", "echo %USERPROFILE%"], capture_output=True, text=True, timeout=10, cwd="/mnt/c").stdout.strip()
+        return Path(subprocess.run(["wslpath", "-u", out], capture_output=True, text=True, timeout=10).stdout.strip()) if out else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def copilot_hooks_file(home: Path, command: str) -> Path:
+    """Copilot（CLI・VSCode）のユーザーのフック：<home>/.copilot/hooks/wikidash-log.json"""
+    entry = [{"type": "command", "command": command, "timeoutSec": 10}]
+    path = home / "hooks" / "wikidash-log.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"version": 1, "hooks": {e: entry for e in COPILOT_EVENTS}}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def put_skill(home: Path, command: str) -> Path:
+    path = home / "skills" / SKILL_NAME / "SKILL.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(skill_text(command), encoding="utf-8")
+    return path
+
+
+def install(a: argparse.Namespace) -> int:
     me = Path(__file__).resolve()
     command = f"python3 {shlex.quote(str(me))}"
     # Claude Code のフック（ほかの設定は残して足す）
@@ -258,13 +296,20 @@ def install(_: argparse.Namespace) -> int:
     settings.parent.mkdir(parents=True, exist_ok=True)
     settings.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"Claude Code のフックを足しました：{settings}")
-    # スキル（Claude Code と Copilot）
-    text = skill_text(command)
-    for home in (Path("~/.claude").expanduser(), Path(os.environ.get("COPILOT_HOME", "~/.copilot")).expanduser()):
-        path = home / "skills" / SKILL_NAME / "SKILL.md"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-        print(f"スキルを置きました：{path}")
+    print(f"スキルを置きました：{put_skill(Path('~/.claude').expanduser(), command)}")
+    # Copilot（CLI と、WSL につないだ VSCode）
+    copilot = Path(os.environ.get("COPILOT_HOME", "~/.copilot")).expanduser()
+    print(f"Copilot のフックを置きました：{copilot_hooks_file(copilot, f'{command} hook copilot')}")
+    print(f"スキルを置きました：{put_skill(copilot, command)}")
+    # Windows 側で動く VSCode の Copilot（フックとスキルのコマンドは wsl.exe で WSL の Python を呼ぶ）
+    if a.windows or a.windows_home:
+        home = Path(a.windows_home) if a.windows_home else windows_home()
+        if home is None or not home.is_dir():
+            print("Windows のユーザーフォルダーが見つかりません（--windows-home で指定する）", file=sys.stderr)
+            return 1
+        win = f"wsl.exe -e {sys.executable} {me}"
+        print(f"Windows の Copilot のフックを置きました：{copilot_hooks_file(home / '.copilot', f'{win} hook copilot')}")
+        print(f"スキルを置きました：{put_skill(home / '.copilot', win)}")
     print(f"作業の記録の置き場所：{root()}")
     return 0
 
@@ -285,7 +330,9 @@ def main(argv: list[str]) -> int:
     for x in (n, s):
         x.add_argument("--cwd")
         x.add_argument("--agent")
-    sub.add_parser("install", help="Claude Code のフックとスキルを入れる")
+    i = sub.add_parser("install", help="Claude Code・Copilot のフックとスキルを入れる")
+    i.add_argument("--windows", action="store_true", help="Windows 側の VSCode の Copilot にも入れる（WSL で実行する）")
+    i.add_argument("--windows-home", help="Windows のユーザーフォルダー（WSL から見たパス。--windows で見つからないとき）")
     a = p.parse_args(argv)
     if a.cmd == "hook":
         try:  # AI の邪魔をしないよう、失敗しても何も出さない
