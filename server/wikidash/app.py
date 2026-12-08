@@ -14,7 +14,7 @@ import sys
 import time
 import types
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import orjson
@@ -44,6 +44,7 @@ from .term import TermManager
 from .credits import Credits
 from .outlook import Event, Outlook, demo_fetch, graph_fetch, merge_plan
 from .wiki.mirror import Mirror
+from .fileops import Exists, FileOps
 from .wiki.store import Conflict, NotFound, PathError, WikiStore, nfc
 from .wiki.watch import watch_wiki
 
@@ -138,6 +139,12 @@ def git_dir_for(config: Config, state_dir: Path) -> Path:
         return config.wiki_root / ".git"
     tag = hashlib.sha256(str(config.wiki_root).encode()).hexdigest()[:6]
     return state_dir / "git" / f"{config.wiki_root.name}-{tag}.git"
+
+
+def trash_dir_for(config: Config, state_dir: Path) -> Path:
+    """エクスプローラーで消したファイルの置き場所（Wiki の外）。"""
+    tag = hashlib.sha256(str(config.wiki_root).encode()).hexdigest()[:6]
+    return state_dir / "trash" / f"{config.wiki_root.name}-{tag}"
 
 
 def claude_settings(state_dir: Path, port: int) -> Path:
@@ -320,6 +327,11 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
 
 
     review = Review(git, config.auto_files)
+    files_ops = FileOps(store, trash_dir_for(config, state_dir))
+    try:
+        files_ops.prune()
+    except OSError as e:
+        log.warning("ゴミ箱を整理できない: %s", e)
     auto = lambda path: is_auto(path, config.auto_files)  # noqa: E731
 
     profiles = config.term_profiles()
@@ -405,6 +417,56 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
             except GitError as e:
                 log.warning("保存履歴を残せない: %s", e)
         return JSON({"path": f.path, "hash": f.hash, "mtime": f.mtime})
+
+    async def file_op(request: Request) -> Response:
+        """エクスプローラーの操作：create（{path, kind}）・rename（{from, to}）・delete（{path}）・restore（{id}）。"""
+        op = request.path_params["op"]
+        try:
+            body = orjson.loads(await request.body())
+        except ValueError:
+            return err(400, "bad_body")
+        if not isinstance(body, dict):
+            return err(400, "bad_body")
+
+        def run():
+            if op == "create":
+                kind = body.get("kind", "file")
+                text = ""
+                name = PurePosixPath(str(body.get("path", ""))).stem
+                if kind == "file" and str(body.get("path", "")).lower().endswith(".md"):
+                    text = f"# {name}\n"
+                return {"path": files_ops.create(str(body.get("path", "")), kind, text)}
+            if op == "rename":
+                path, edits = files_ops.rename(str(body.get("from", "")), str(body.get("to", "")))
+                for e in edits:
+                    if git.exists:
+                        try:
+                            git.record_save(e.path, e.before, e.after)
+                        except GitError as x:
+                            log.warning("保存履歴を残せない: %s", x)
+                return {"path": path, "links": [{"path": e.path, "count": e.count} for e in edits]}
+            if op == "delete":
+                return files_ops.delete(str(body.get("path", "")))
+            if op == "restore":
+                return {"path": files_ops.restore(str(body.get("id", "")))}
+            raise KeyError(op)
+
+        try:
+            res = await asyncio.to_thread(run)
+        except KeyError:
+            return err(404, "not_found")
+        except PathError:
+            return err(400, "bad_path")
+        except NotFound:
+            return err(404, "not_found")
+        except Exists:
+            return err(409, "exists")
+        except OSError as e:
+            log.warning("ファイルを操作できない: %s", e)
+            return err(500, "os_error")
+        if op == "rename" and res["links"]:
+            broker.publish({"type": "git", "what": "save"})
+        return JSON(res)
 
     async def raw(request: Request) -> Response:
         rel = request.query_params.get("path", "")
@@ -990,6 +1052,7 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         Route("/api/file", read_file, methods=["GET"]),
         Route("/api/file", write_file, methods=["PUT"]),
         Route("/api/raw", raw, methods=["GET"]),
+        Route("/api/files/{op}", file_op, methods=["POST"]),
         Route("/api/events", events),
         Route("/api/mirror", mirror_status, methods=["GET"]),
         Route("/api/mirror/run", mirror_run, methods=["POST"]),

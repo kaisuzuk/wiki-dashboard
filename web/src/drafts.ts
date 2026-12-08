@@ -42,6 +42,17 @@ export const drafts = {
     delete next[path];
     commit(next);
   },
+  /** ファイル・フォルダーの名前を変えたとき、その中の下書きを付け替える */
+  move(from: string, to: string) {
+    const next: Record<string, Draft> = {};
+    let moved = false;
+    for (const [k, d] of Object.entries(map)) {
+      const p = k === from ? to : k.startsWith(`${from}/`) ? to + k.slice(from.length) : k;
+      if (p !== k) moved = true;
+      next[p] = { ...d, path: p };
+    }
+    if (moved) commit(next);
+  },
   on(l: Listener) {
     listeners.add(l);
     return () => listeners.delete(l);

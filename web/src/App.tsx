@@ -6,6 +6,7 @@ import { drafts } from "./drafts";
 import { useGitStatus } from "./gitStatus";
 import { events } from "./events";
 import { Explorer } from "./components/Explorer";
+import { moved as movedPath, under } from "./fileOps";
 import { Home } from "./components/Home";
 import { startWork } from "./recordWork";
 import { NoteView } from "./components/NoteView";
@@ -544,7 +545,14 @@ export function App() {
         {left === "search" ? (
           <SearchPanel key={sessionKey} session={sessionKey} stamp={searchStamp} onOpen={openFile} />
         ) : left === "files" || !isWiki ? (
-          <Explorer activePath={activeFile} activeTab={view.active} onOpen={openFile} onDiff={openDiff} />
+          <Explorer
+            activePath={activeFile}
+            activeTab={view.active}
+            onOpen={openFile}
+            onDiff={openDiff}
+            onRenamed={(from, to) => updateView(WIKI, (v) => groups.renameTabs(v, (t) => movedPath(t, from, to)))}
+            onDeleted={(path) => updateView(WIKI, (v) => groups.closeWhere(v, (t) => under(t, path) || under(parseDiffTab(t)?.path ?? "", path), HOME))}
+          />
         ) : (
           <GitPanel activePath={activeFile} onDiff={openDiff} view={gitView(view.gitView)} onView={setGitView} />
         )}

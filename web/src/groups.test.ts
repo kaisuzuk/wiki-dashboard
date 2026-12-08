@@ -122,3 +122,16 @@ describe("タブの操作（キー）", () => {
     expect(left).toMatchObject({ tabs: ["b.md"], active: "b.md" });
   });
 });
+
+describe("ファイルの名前を変えた・消したとき", () => {
+  it("タブを付け替え、消したものは閉じる", async () => {
+    const g = await import("./groups");
+    const v = { tabs: ["a/x.md", "b.md"], active: "a/x.md", tabs2: ["a/y.md"], active2: "a/y.md", focus: 1 as const };
+    const r = g.renameTabs(v, (t) => (t.startsWith("a/") ? "c/" + t.slice(2) : t));
+    expect(r.tabs).toEqual(["c/x.md", "b.md"]);
+    expect(r.active2).toBe("c/y.md");
+    const d = g.closeWhere(r, (t) => t.startsWith("c/"), "home");
+    expect(d.tabs).toEqual(["b.md"]);
+    expect(d.tabs2).toBeUndefined();
+  });
+});

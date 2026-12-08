@@ -65,8 +65,25 @@ export const api = {
   credits: () => fetch("/api/credits").then(json<CreditsStatus>),
   creditsRefresh: () => fetch("/api/credits/refresh", { method: "POST", headers: WRITE_HEADERS }).then(json<CreditsStatus>),
   mirror: () => fetch("/api/mirror").then(json<MirrorStatus>),
+  /** エクスプローラーの操作。失敗は FileOpError（code は exists・bad_path・not_found など） */
+  createFile: (path: string, kind: "file" | "dir") => fileOp<{ path: string }>("create", { path, kind }),
+  renameFile: (from: string, to: string) => fileOp<{ path: string; links: { path: string; count: number }[] }>("rename", { from, to }),
+  deleteFile: (path: string) => fileOp<{ id: string; path: string; kind: "file" | "dir" }>("delete", { path }),
+  restoreFile: (id: string) => fileOp<{ path: string }>("restore", { id }),
   runMirror: () => fetch("/api/mirror/run", { method: "POST", headers: WRITE_HEADERS }),
 };
+
+export class FileOpError extends Error {
+  constructor(public code: string) {
+    super(code);
+  }
+}
+
+async function fileOp<T>(op: string, body: object): Promise<T> {
+  const res = await fetch(`/api/files/${op}`, { method: "POST", headers: WRITE_HEADERS, body: JSON.stringify(body) });
+  if (!res.ok) throw new FileOpError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? String(res.status));
+  return res.json() as Promise<T>;
+}
 
 export function parentDir(path: string): string {
   const i = path.lastIndexOf("/");

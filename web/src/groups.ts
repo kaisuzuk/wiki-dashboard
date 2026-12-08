@@ -92,6 +92,21 @@ export function closeEverywhere<V extends Groups>(v: V, id: string, home: string
   return next;
 }
 
+/** タブの名前を付け替える（ファイルの名前を変えたとき）。付け替えた先が同じグループに重なれば1つにする */
+export function renameTabs<V extends Groups>(v: V, fn: (tab: string) => string): V {
+  const map = (tabs: string[]) => [...new Set(tabs.map(fn))];
+  let next = put(v, 0, map(v.tabs), fn(v.active));
+  if (v.tabs2) next = put(next, 1, map(v.tabs2), fn(v.active2 ?? ""));
+  return next;
+}
+
+/** 当てはまるタブをどのグループからも閉じる（ファイルを消したとき） */
+export function closeWhere<V extends Groups>(v: V, match: (tab: string) => boolean, home: string): V {
+  let next = v;
+  for (const t of [...v.tabs, ...(v.tabs2 ?? [])].filter((t) => t !== home && match(t))) next = closeEverywhere(next, t, home);
+  return next;
+}
+
 /**
  * タブを動かす。同じグループなら並べ替え、別のグループならそちらへ移す（右がなければ分割する）。
  * index はタブの段のどこに入れるか（省略すると最後）。
