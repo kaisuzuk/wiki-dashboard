@@ -1,17 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useMemo, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
-import { api, ConflictError, lintApi, type LintIssue } from "../api";
+import { api, ConflictError } from "../api";
 import { reveal } from "../search";
 import { choices, dateChange, inventory, setFields, type Change, type FixGroup } from "../inventory";
-import { events } from "../events";
-import { addDays, DAYS, md, nextUp, readItems, RULES, triage, type Entry, type HomeFile, type Item, type Line, type Triage } from "../home";
+import { md, RULES, type Entry, type Item, type Line, type Triage } from "../home";
+import { useHomeData } from "../homeData";
 import { startWork } from "../recordWork";
 import { sortWithClaude, useTweets } from "../tweets";
-import { baseTitle, dailyPath, relatedPaths, running, ymd } from "../worklog";
 
 type Props = { onOpen: (path: string) => void; onOpenBeside?: (path: string) => void; review?: number; onReview?: () => void };
 
-const WATCH = /^(1_daily|2_projects|3_tasks|4_incidents|5_notes)\//;
 const WEEKDAY = "日月火水木金土";
 const dow = (d: string) => {
   const [y, m, dd] = d.split("-").map(Number);
@@ -19,45 +17,11 @@ const dow = (d: string) => {
 };
 
 export function Home({ onOpen, onOpenBeside, review = 0, onReview }: Props) {
-  const [files, setFiles] = useState<HomeFile[] | null>(null);
-  const [lint, setLint] = useState<LintIssue[]>([]);
-  const [error, setError] = useState(false);
-  const [today, setToday] = useState(() => ymd(new Date()));
-
-  useEffect(() => {
-    let timer: number | undefined;
-    const load = () => (
-      lintApi.all().then(setLint, () => undefined),
-      api.home(addDays(ymd(new Date()), -DAYS.dailyLookback)).then(
-        (r) => (setFiles(r.files), setError(false), setToday(ymd(new Date()))),
-        () => setError(true),
-      ));
-    load();
-    const off = events.on((ev) => {
-      if (ev.type === "files" && ev.changes.some((c) => WATCH.test(c.path))) {
-        clearTimeout(timer);
-        timer = window.setTimeout(load, 300);
-      }
-    });
-    const tick = setInterval(() => setToday(ymd(new Date())), 60_000);
-    return () => (off(), clearTimeout(timer), clearInterval(tick));
-  }, []);
-
+  const { files, lint, error, today, items, t, next } = useHomeData();
   const tweets = useTweets();
   const unsorted = (tweets ?? []).filter((t) => !t.to).length;
-  const items = useMemo(() => (files ? readItems(files, today) : []), [files, today]);
-  const t = useMemo(() => triage(items, today), [items, today]);
   const fixes = useMemo(() => inventory(items, today, lint), [items, today, lint]);
   const [, m, d] = today.split("-").map(Number);
-  // 記録中の作業（次の一手には出さない）
-  const rec = useMemo(() => {
-    const path = dailyPath(new Date(`${today}T12:00:00`));
-    const f = files?.find((x) => x.path === path);
-    const b = f ? running(f.text) : null;
-    return b ? { title: baseTitle(b.title), related: relatedPaths(b.related, path) } : null;
-  }, [files, today]);
-  const skip = (i: Item) => !!rec && (rec.title === i.title || rec.related.includes(i.path));
-  const next = useMemo(() => nextUp(t.today, today, skip), [t, today, rec]);
   const p = { t, today, loaded: !!files, onOpen, onOpenBeside: onOpenBeside ?? onOpen, fixes, next };
 
   return (

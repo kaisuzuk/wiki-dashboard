@@ -30,9 +30,11 @@ import { chord, chordPending, isMac, tabAction, type TabAction } from "./tabKeys
 
 const HOME = "home";
 const WIKI = "wiki"; // 親セッション（Wiki）
-const STORE_KEY = "wikidash.layout";
+const STORE_KEY = "wikidash.layout.term";
 /** エディタのタブに移したターミナル */
 const TERMINAL = "terminal:";
+/** 左のグループの決まったタブ：Wiki の AI のターミナル。ホームやノートは右のグループに開く */
+const FIXED = TERMINAL;
 const MAC = isMac();
 
 /** セッションごとの画面の状態（左右のエディターグループとそのタブ、左サイドバー、ターミナルのタブ） */
@@ -40,11 +42,13 @@ type View = Groups & {
   /** 左のグループの幅（%） */
   splitRatio?: number;
   browserUrl?: string;
-  /** 左サイドバーの中身：エクスプローラーか、変更と履歴 */
-  left?: "files" | "git" | "search";
+  /** 左サイドバーの中身：エクスプローラー・変更と履歴・検索（null は閉じている） */
+  left?: Left | null;
   /** 変更と履歴のどれを見ているか */
   gitView?: GitView;
   termTab?: string | null;
+  /** 右のグループを全幅にするか（書かなければ、比較タブのときだけ全幅） */
+  wide?: boolean;
 };
 
 type Layout = {
@@ -61,7 +65,8 @@ type Layout = {
   views: Record<string, View>;
 };
 
-const emptyView = (id: string): View => ({ tabs: [], active: id === WIKI ? HOME : "" });
+type Left = "files" | "git" | "search";
+const emptyView = (id: string): View => ({ tabs: [], active: id === WIKI ? FIXED : "" });
 
 
 function loadLayout(): Layout {
@@ -117,13 +122,11 @@ export function App() {
     };
   };
 
-  /** ターミナルを出す：エディタのタブに移していればそのタブを、でなければ下部パネルを開く */
+  /** ターミナルを出す：左のグループの決まったタブ */
   const showTerm = (l: Layout, termTab?: string): Layout => {
     const w = l.views[WIKI] ?? emptyView(WIKI);
     const v = termTab ? { ...w, termTab } : w;
-    const g = termGroup(v);
-    if (g !== null) return { ...l, current: WIKI, views: { ...l.views, [WIKI]: groups.show(v, g, TERMINAL, HOME) } };
-    return { ...l, current: WIKI, term: true, views: { ...l.views, [WIKI]: v } };
+    return { ...l, current: WIKI, views: { ...l.views, [WIKI]: { ...groups.show(v, 0, TERMINAL, FIXED), wide: false } } };
   };
 
   /** 外の作業が終わったら（ai_cli.py done）：Wiki に戻り、報告を受け取った親の AI のターミナルを開く */
@@ -199,19 +202,12 @@ export function App() {
     if (!ok) setNotice({ text: "作業記録を始められませんでした", warn: true });
   };
 
-  /** Wiki のノートを開く（新しい作業の画面から開いたときは Wiki に切り替える） */
+  /** Wiki のノートや比較・ホームを右のグループに開く（左はターミナル）。左に移したタブならそこで出す */
+  const showRight = (v: View, id: string): View => (v.tabs.includes(id) ? groups.show(v, 0, id, FIXED) : { ...groups.show(v, 1, id, FIXED), wide: undefined });
   const openFile = (path: string) =>
-    setLayout((l) => {
-      const v = l.views[WIKI] ?? emptyView(WIKI);
-      return { ...l, current: WIKI, views: { ...l.views, [WIKI]: groups.open(v, path, HOME) } };
-    });
-
-  /** 右のグループに開く（ホームを左に残したまま見る。棚卸から開くとき） */
-  const openBeside = (path: string) =>
-    setLayout((l) => {
-      const v = l.views[WIKI] ?? emptyView(WIKI);
-      return { ...l, current: WIKI, views: { ...l.views, [WIKI]: groups.show(v, 1, path, HOME) } };
-    });
+    setLayout((l) => ({ ...l, current: WIKI, views: { ...l.views, [WIKI]: showRight(l.views[WIKI] ?? emptyView(WIKI), path) } }));
+  const openBeside = openFile;
+  const showHome = () => openFile(HOME);
 
   const openDiff = (spec: DiffSpec) => {
     const id = diffTab(spec);
@@ -222,17 +218,23 @@ export function App() {
         const s = parseDiffTab(t);
         return !!s && s.kind === spec.kind && s.path === spec.path;
       };
-      return { ...l, current: WIKI, views: { ...l.views, [WIKI]: groups.replaceOrOpen(v, id, same, HOME) } };
+      const next = groups.isSplit(v) || v.tabs.some(same) ? groups.replaceOrOpen(groups.focusGroup(v, 1), id, same, FIXED) : showRight(v, id);
+      return { ...l, current: WIKI, views: { ...l.views, [WIKI]: { ...next, wide: undefined } } };
     });
   };
 
   const split = groups.isSplit(view);
+  /** 右を全幅にしているか（比較タブは初めから全幅。ターミナルを出すと並べる） */
+  const wide = split && (view.wide ?? !!parseDiffTab(groups.activeOf(view, 1)));
   const focus: Group = groups.focusOf(view);
   const shown = groups.focusedActive(view);
+  const shownRight = groups.activeOf(view, 1) || (view.active === HOME ? HOME : "");
   const activeSpec = parseDiffTab(shown);
   const activeFile = !isWiki || shown === HOME || shown === BROWSER_PANE || shown === TERMINAL ? null : activeSpec ? activeSpec.path : shown;
-  const left = (view.left ?? "files");
-  const setLeft = (v: "files" | "git" | "search") => updateView(WIKI, (x) => ({ ...x, left: v }));
+  const left = view.left ?? null;
+  const setLeft = (v: Left | null) => updateView(WIKI, (x) => ({ ...x, left: v }));
+  /** アクティビティバー：選んでいるものをもう一度押すと左サイドバーを閉じる */
+  const pickLeft = (v: Left) => updateView(WIKI, (x) => ({ ...x, left: x.left === v ? null : v }));
   const setGitView = (v: GitView) => updateView(WIKI, (x) => ({ ...x, gitView: v }));
   /** ホームの「AI の確認待ち」：変更と履歴の「変更」を開き、1件目の比較を出す */
   const showReview = () => {
@@ -247,7 +249,7 @@ export function App() {
     if (next) openDiff({ kind: "review", path: next.path });
   };
 
-  const homeTab = HOME;
+  const homeTab = FIXED;
   /** どのグループからも閉じる */
   const closeTab = (path: string) => setCurrentView((v) => groups.closeEverywhere(v, path, homeTab));
   const [drag, setDrag] = useState<TabDrag | null>(null);
@@ -264,23 +266,15 @@ export function App() {
   const keyState = useRef({ view, focus, cur });
   keyState.current = { view, focus, cur };
 
-  /** AI の作業はターミナルの右に出す。閉じたターミナルで開くときはターミナルも開く */
+  /** AI の作業はターミナルの右に出す */
   const toggleAi = () => setLayout((l) => (l.ai && termShown(l) ? { ...l, ai: false } : { ...showTerm(l), ai: true }));
   /** AI の作業パネルから：Wiki に切り替えて、その AI のターミナルを開く */
   const openAiSession = (term: string) => {
     setLayout((l) => showTerm(l, term));
     setTimeout(() => window.dispatchEvent(new Event(TERM_FOCUS)), 80);
   };
-  /** 上部の「ターミナル」・Ctrl+`：下部パネルを開閉する。エディタのタブに移していれば、そのタブを出す */
-  const toggleTerm = () => setLayout((l) => (termGroup(l.views[WIKI] ?? emptyView(WIKI)) !== null ? showTerm(l) : { ...l, term: !l.term }));
-  /** パネルからエディタのタブへ（選んでいるグループに開く）、エディタのタブからパネルへ */
-  const moveTerm = () =>
-    setLayout((l) => {
-      const v = l.views[WIKI] ?? emptyView(WIKI);
-      if (termGroup(v) !== null) return { ...l, term: true, views: { ...l.views, [WIKI]: groups.closeEverywhere(v, TERMINAL, HOME) } };
-      return { ...l, term: false, views: { ...l.views, [WIKI]: groups.open(v, TERMINAL, HOME) } };
-    });
-  const termTabGroup = termGroup(view);
+  /** 上部の「ターミナル」・Ctrl+`：左のターミナルを出す */
+  const toggleTerm = () => setLayout((l) => showTerm(l));
 
   // タブの操作のキー（VS Code と同じ。tabKeys.ts）
   /** 閉じたタブ（Ctrl/⌘+Shift+T で開き直す。新しいものが最後） */
@@ -293,7 +287,7 @@ export function App() {
     mruRef.current = [shown, ...mruRef.current.filter((t) => t !== shown)].slice(0, 50);
   }, [shown]);
   const remember = (t: string) => {
-    if (t === HOME || t === TERMINAL) return;
+    if (t === FIXED) return;
     closedRef.current = [...closedRef.current.filter((x) => x !== t), t].slice(-30);
   };
   const focusEditor = (g: Group) =>
@@ -304,39 +298,39 @@ export function App() {
     const active = groups.activeOf(v, g);
     let next: View = v;
     if (a.t === "close") {
-      if (!active || (g === 0 && active === HOME)) return;
+      if (!active || (g === 0 && active === FIXED)) return;
       remember(active);
-      next = groups.close(v, g, active, HOME);
+      next = groups.close(v, g, active, FIXED);
     } else if (a.t === "closeAll") {
       groups.tabsOf(v, g).forEach(remember);
-      next = groups.closeAll(v, HOME);
+      next = groups.closeAll(v, FIXED);
     } else if (a.t === "reopen") {
       const open = new Set([...v.tabs, ...(v.tabs2 ?? [])]);
       let id: string | undefined;
       while ((id = closedRef.current.pop()) && open.has(id));
       if (!id) return;
-      next = groups.open(v, id, HOME);
-    } else if (a.t === "cycle") next = groups.cycle(v, a.dir, HOME);
-    else if (a.t === "nth") next = groups.nth(v, a.n, HOME);
-    else if (a.t === "shift") next = groups.shift(v, a.dir, HOME);
-    else if (a.t === "side") next = groups.toSide(v, a.dir, HOME);
+      next = groups.open(v, id, FIXED);
+    } else if (a.t === "cycle") next = groups.cycle(v, a.dir, FIXED);
+    else if (a.t === "nth") next = groups.nth(v, a.n, FIXED);
+    else if (a.t === "shift") next = groups.shift(v, a.dir, FIXED);
+    else if (a.t === "side") next = groups.toSide(v, a.dir, FIXED);
     else if (a.t === "home") {
-      next = groups.show(v, 0, HOME, HOME);
-      if (next === v && v.focus === 0) return;
+      next = showRight(v, HOME);
+      if (next === v) return;
       updateView(curRef.current, () => next);
       setTimeout(() => (document.activeElement as HTMLElement | null)?.blur?.(), 0);
       return;
     }
     else if (a.t === "recent") {
       if (!recentWalk.current) {
-        const order = groups.orderOf(v, g, HOME);
+        const order = groups.orderOf(v, g, FIXED);
         const list = [...mruRef.current.filter((t) => order.includes(t)), ...order.filter((t) => !mruRef.current.includes(t))];
         recentWalk.current = { list, i: Math.max(0, list.indexOf(active)) };
       }
       const w = recentWalk.current;
       if (w.list.length < 2) return;
       w.i = (w.i + a.dir + w.list.length) % w.list.length;
-      next = groups.show(v, g, w.list[w.i], HOME);
+      next = groups.show(v, g, w.list[w.i], FIXED);
     }
     if (next === v) return;
     updateView(curRef.current, () => next);
@@ -379,6 +373,11 @@ export function App() {
         setQuick(true);
         return;
       }
+      if (key === "b") {
+        e.preventDefault();
+        updateView(id, (v) => ({ ...v, left: v.left ? null : "files" }));
+        return;
+      }
       if (key === "i") {
         e.preventDefault();
         window.dispatchEvent(new Event(TWEET_FOCUS));
@@ -398,10 +397,10 @@ export function App() {
       const g = e.key === "1" ? 0 : e.key === "2" ? 1 : null;
       if (e.key === "\\" || e.code === "Backslash") {
         e.preventDefault();
-        updateView(id, (v) => (groups.focusedActive(v) === TERMINAL ? v : groups.splitActive(v, HOME)));
+        updateView(id, (v) => (groups.focusedActive(v) === TERMINAL ? v : groups.splitActive(v, FIXED)));
       } else if (g !== null) {
         e.preventDefault();
-        updateView(id, (v) => groups.focusGroup(v, g));
+        updateView(id, (v) => ({ ...groups.focusGroup(v, g), ...(g === 0 ? { wide: false } : {}) }));
         focusEditor(g);
       }
     };
@@ -436,18 +435,18 @@ export function App() {
   const groupBody = (g: Group) => {
     const id = groups.activeOf(view, g);
     const onOpen = openFile;
-    if (g === 0 && isWiki && id === HOME) return <Home onOpen={openFile} onOpenBeside={openBeside} review={reviewCount} onReview={showReview} />;
+    if (isWiki && id === HOME) return <Home onOpen={openFile} onOpenBeside={openBeside} review={reviewCount} onReview={showReview} />;
     if (id === TERMINAL) return terminal("editor");
     return id ? documentView(id, onOpen) : null;
   };
 
-  const tabLabelOf = (t: string) => (t === BROWSER_PANE ? "ブラウザ" : t === TERMINAL ? "ターミナル" : tabLabel(t));
+  const tabLabelOf = (t: string) => (t === BROWSER_PANE ? "ブラウザ" : t === HOME ? "ホーム" : tabLabel(t));
   const editorGroup = (g: Group) => (
     <EditorGroup
       g={g}
       split={split}
       focused={focus === g}
-      home={g === 0 ? { id: homeTab, label: "ホーム" } : undefined}
+      home={g === 0 ? { id: homeTab, label: "ターミナル" } : undefined}
       tabs={groups.tabsOf(view, g)}
       active={groups.activeOf(view, g)}
       label={tabLabelOf}
@@ -470,12 +469,18 @@ export function App() {
         setDrag(null);
         setCurrentView((v) => groups.move(v, d.id, d.from, how === "split" ? 1 : g, homeTab));
       }}
-      actions={(g === 1 || !split) && (
+      actions={(g === 1 || !split) && (<>
+        {g === 1 && (
+          <button class="btn small" aria-pressed={wide} title={wide ? "ターミナルと並べる" : "ターミナルを隠して広げる"}
+            onClick={() => setCurrentView((v) => ({ ...v, wide: !wide }))}>
+            {wide ? "並べる" : "広げる"}
+          </button>
+        )}
         <button class="btn small" aria-pressed={groups.tabsOf(view, 1).includes(BROWSER_PANE) || view.tabs.includes(BROWSER_PANE)}
           onClick={() => setCurrentView((v) => (v.tabs.includes(BROWSER_PANE) ? groups.show(v, 0, BROWSER_PANE, homeTab) : groups.show(v, 1, BROWSER_PANE, homeTab)))}>
           ブラウザ
         </button>
-      )}
+      </>)}
     >
       {groupBody(g)}
     </EditorGroup>
@@ -491,7 +496,6 @@ export function App() {
       onActive={(id) => updateView(WIKI, (v) => ({ ...v, termTab: id }))}
       onHeight={(h) => setLayout((l) => ({ ...l, termH: h }))}
       onClose={toggleTerm}
-      onMove={moveTerm}
       onOpenFile={openFile}
       side={
         layout.ai && (
@@ -514,6 +518,9 @@ export function App() {
           </button>
         </nav>
         <span class="fill" />
+        <button class={`toggle${shownRight === HOME ? " on" : ""}`} onClick={showHome} title={MAC ? "⌘+Shift+H" : "Ctrl+Shift+H"}>
+          ホーム
+        </button>
         <button class={`toggle${termShown(layout) ? " on" : ""}`} onClick={toggleTerm} title="Ctrl+`">
           ターミナル
         </button>
@@ -523,16 +530,16 @@ export function App() {
       </header>
       <div class="body">
         <nav class="activity">
-          <button class={`act-btn${left === "files" ? " on" : ""}`} title="エクスプローラー" onClick={() => setLeft("files")}>
+          <button class={`act-btn${left === "files" ? " on" : ""}`} title="エクスプローラー" onClick={() => pickLeft("files")}>
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2h8.4A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" fill="none" stroke="currentColor" stroke-width="1.8" /></svg>
           </button>
           {(
-            <button class={`act-btn${left === "search" ? " on" : ""}`} title="検索（Ctrl/⌘+Shift+F）" onClick={() => (setLeft("search"), setSearchStamp(Date.now()))}>
+            <button class={`act-btn${left === "search" ? " on" : ""}`} title="検索（Ctrl/⌘+Shift+F）" onClick={() => (pickLeft("search"), setSearchStamp(Date.now()))}>
               <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M15 15l5.5 5.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
             </button>
           )}
           {isWiki && (
-            <button class={`act-btn${left === "git" ? " on" : ""}`} title="変更と履歴" onClick={() => setLeft("git")}>
+            <button class={`act-btn${left === "git" ? " on" : ""}`} title="変更と履歴" onClick={() => pickLeft("git")}>
               <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="6" cy="5.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><circle cx="6" cy="18.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><circle cx="18" cy="9" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M6 7.7v8.6M18 11.2c0 4-6 3-11 5.6" fill="none" stroke="currentColor" stroke-width="1.8" /></svg>
               {changeCount > 0 && (
                 <span class={`act-badge${unsaved || reviewCount ? " warn" : ""}`} title={`AI の確認待ち ${reviewCount}件・コミットしていない変更 ${git?.changes.length ?? 0}件・未保存 ${unsaved}件`}>
@@ -544,18 +551,18 @@ export function App() {
         </nav>
         {left === "search" ? (
           <SearchPanel key={sessionKey} session={sessionKey} stamp={searchStamp} onOpen={openFile} />
-        ) : left === "files" || !isWiki ? (
+        ) : left === "files" ? (
           <Explorer
             activePath={activeFile}
             activeTab={view.active}
             onOpen={openFile}
             onDiff={openDiff}
             onRenamed={(from, to) => updateView(WIKI, (v) => groups.renameTabs(v, (t) => movedPath(t, from, to)))}
-            onDeleted={(path) => updateView(WIKI, (v) => groups.closeWhere(v, (t) => under(t, path) || under(parseDiffTab(t)?.path ?? "", path), HOME))}
+            onDeleted={(path) => updateView(WIKI, (v) => groups.closeWhere(v, (t) => under(t, path) || under(parseDiffTab(t)?.path ?? "", path), FIXED))}
           />
-        ) : (
+        ) : left === "git" ? (
           <GitPanel activePath={activeFile} onDiff={openDiff} view={gitView(view.gitView)} onView={setGitView} />
-        )}
+        ) : null}
         <div class="center">
           {quick && <QuickOpen key={sessionKey} session={sessionKey} onOpen={openFile} onClose={() => setQuick(false)} />}
           {notice && (
@@ -566,12 +573,11 @@ export function App() {
               </button>
             </div>
           )}
-          <EditorSplit left={editorGroup(0)} right={split ? editorGroup(1) : undefined} ratio={view.splitRatio ?? 50}
+          <EditorSplit left={editorGroup(0)} right={split ? editorGroup(1) : undefined} ratio={view.splitRatio ?? 50} wide={wide}
             onRatio={(splitRatio) => setCurrentView((v) => ({ ...v, splitRatio }))} />
-          {termTabGroup === null && layout.term && terminal("panel")}
         </div>
         <SidePane width={layout.rightW ?? 320} onWidth={(w) => setLayout((l) => ({ ...l, rightW: w }))}>
-          <RightSidebar onOpen={openFile} onOpenAi={openAiSession} activePath={activeFile} />
+          <RightSidebar onOpen={openFile} onOpenAi={openAiSession} onHome={showHome} activePath={activeFile} />
         </SidePane>
       </div>
       <StatusBar
@@ -587,16 +593,9 @@ export function App() {
   );
 }
 
-/** ターミナルをエディタのタブに移していれば、そのグループ */
-function termGroup(v: Groups): Group | null {
-  return v.tabs.includes(TERMINAL) ? 0 : v.tabs2?.includes(TERMINAL) ? 1 : null;
-}
-
-/** ターミナルが見えているか（下部パネルを開いているか、エディタのタブのどちらかに表示している） */
+/** 左のターミナルを表示しているか */
 function termShown(l: Layout): boolean {
-  const v = l.views[WIKI];
-  if (!v || termGroup(v) === null) return !!l.term;
-  return v.active === TERMINAL || v.active2 === TERMINAL;
+  return (l.views[WIKI]?.active ?? FIXED) === TERMINAL;
 }
 
 /** セッションのタブの印：応答中（青）・許可待ち（橙）。入力待ち・未起動は出さない */

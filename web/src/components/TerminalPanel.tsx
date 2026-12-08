@@ -32,7 +32,8 @@ type Props = {
   onHeight: (h: number) => void;
   onClose: () => void;
   /** パネルとエディタのタブのあいだで移す */
-  onMove: () => void;
+  /** パネルとエディタのタブのあいだで移す（なければ移すボタンを出さない） */
+  onMove?: () => void;
   /** ターミナルの右に並べるもの（AI の作業） */
   side?: ComponentChildren;
   /** ターミナルに出た Wiki のファイルを開く */
@@ -101,9 +102,9 @@ export function TerminalPanel({ open, place, height, active, onActive, onHeight,
               {current.running ? (confirm ? "もう一度押すと終了して起動し直す" : "起動し直す") : "起動する"}
             </button>
           )}
-          <button class="term-btn icon" onClick={onMove} title={inEditor ? "パネルに戻す" : "エディタに移す"} aria-label={inEditor ? "パネルに戻す" : "エディタに移す"}>
+          {onMove && <button class="term-btn icon" onClick={onMove} title={inEditor ? "パネルに戻す" : "エディタに移す"} aria-label={inEditor ? "パネルに戻す" : "エディタに移す"}>
             {inEditor ? TO_PANEL : TO_EDITOR}
-          </button>
+          </button>}
           {!inEditor && (
             <button class="term-btn" onClick={onClose} title="Ctrl+`">
               閉じる

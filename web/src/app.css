@@ -822,3 +822,11 @@ body.resizing-x iframe, body.resizing-x .xterm { pointer-events: none; }
 .ctx-menu kbd { font: inherit; font-size: 12px; color: var(--sub); }
 .ctx-menu button:hover kbd { color: #fff; }
 .ctx-menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 2px; }
+/* 右サイドバーの次の一手 */
+.np-next .np-head { display: flex; align-items: center; gap: 10px; }
+.np-next .np-head .fill { flex: 1; }
+.np-next .link-btn.warn { color: var(--warn); font-weight: 700; }
+.np-next .np-link { text-align: left; font-size: 13px; font-weight: 700; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; }
+.np-next .np-link:hover { text-decoration: underline; }
+.np-next .np-time.late { color: var(--warn); font-weight: 700; }
+.np-next .np-none { color: var(--sub); font-size: 12px; }
