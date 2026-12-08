@@ -170,21 +170,19 @@ def test_install(tmp_path, monkeypatch):
     assert (home / ".copilot/skills/work-log/SKILL.md").is_file()
 
 
-def test_copilot_events_and_windows_path(tmp_path, monkeypatch, sessions_dir):
+def test_copilot_events(tmp_path, monkeypatch, sessions_dir):
     r = repo(tmp_path)
     monkeypatch.setattr(sl, "now", Clock(dt.datetime.combine(dt.date.today(), dt.time(10, 0))))
     sl.hook("copilot", {"hookEventName": "userPromptSubmitted", "sessionId": "cp1", "cwd": str(r)})
     sl.hook("copilot", {"hookEventName": "agentStop", "sessionId": "cp1", "cwd": str(r)})
     [f] = files(sessions_dir)
     assert sl.read(f)["fields"]["終了"].endswith("10:00") and sl.read(f)["fields"]["AI"] == "copilot"
-    assert sl.local_path("C:\\Users\\me\\src\\app") == "/mnt/c/Users/me/src/app"
-    assert sl.local_path("/home/me") == "/home/me"
 
 
 def test_install_windows(tmp_path, monkeypatch):
-    home, win = tmp_path / "home", tmp_path / "win"
+    home, win = tmp_path / "home", tmp_path / "mnt/c/Users/me"
     home.mkdir()
-    win.mkdir()
+    win.mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("COPILOT_HOME", raising=False)
     assert sl.main(["install", "--windows-home", str(win)]) == 0
@@ -192,6 +190,29 @@ def test_install_windows(tmp_path, monkeypatch):
         data = json.loads((h / "hooks/wikidash-log.json").read_text(encoding="utf-8"))
         assert set(data["hooks"]) == {"userPromptSubmitted", "agentStop"}
         assert (h / "skills/work-log/SKILL.md").is_file()
-    cmd = json.loads((win / ".copilot/hooks/wikidash-log.json").read_text(encoding="utf-8"))["hooks"]["agentStop"][0]["command"]
-    assert cmd.startswith("wsl.exe -e ") and cmd.endswith("session_log.py hook copilot")
-    assert "wsl.exe -e " in (win / ".copilot/skills/work-log/SKILL.md").read_text(encoding="utf-8")
+    script = win / "AppData/Local/wikidash/session_log.ps1"
+    assert script.read_bytes().startswith(b"\xef\xbb\xbf")
+    hook = json.loads((win / ".copilot/hooks/wikidash-log.json").read_text(encoding="utf-8"))["hooks"]["agentStop"][0]
+    assert "wsl" not in json.dumps(hook) and hook["powershell"].endswith("hook copilot") and "session_log.ps1" in hook["powershell"]
+    skill = (win / ".copilot/skills/work-log/SKILL.md").read_text(encoding="utf-8")
+    assert "note -Title" in skill and "-Done" in skill
+    assert sl.windows_path(Path("/mnt/c/Users/me/AppData/Local/wikidash/session_log.ps1")) == "C:\\Users\\me\\AppData\\Local\\wikidash\\session_log.ps1"
+
+
+def test_reads_windows_dir(make, wiki, tmp_path):
+    """Windows 側（session_log.ps1）の置き場所も取り込む"""
+    from wikidash.app import daily_path
+    win = tmp_path / "win-sessions"
+    day = dt.date.today()
+    s = {"title": "画面の修正", "summary": "直した", "left": "なし",
+         "fields": {"リポジトリ": "app", "場所": "C:\\src\\app", "AI": "copilot", "セッション": "w",
+                    "開始": f"{day} 00:01", "終了": f"{day} 00:05", "状態": "終わり"}}
+    sl.write(win / day.isoformat() / "a.md", s)
+    import time
+    cfg = Config(wiki_root=wiki, port=8765, sessions_dirs=(win,))
+    with TestClient(create_app(cfg, state_dir=tmp_path / "state"), base_url="http://localhost:8765"):
+        for _ in range(50):
+            if sl.read(win / day.isoformat() / "a.md")["fields"].get("取り込み"):
+                break
+            time.sleep(0.05)
+    assert "### 00:01〜00:05 app：画面の修正" in (wiki / daily_path(day)).read_text(encoding="utf-8")

@@ -12,17 +12,17 @@
 
 ```bash
 python3 <ダッシュボード>/server/wikidash/session_log.py install            # WSL・Mac の AI
-python3 <ダッシュボード>/server/wikidash/session_log.py install --windows  # Windows 側の VSCode の Copilot にも入れる（WSL で実行）
+python3 <ダッシュボード>/server/wikidash/session_log.py install --windows  # Windows 側の VSCode の Copilot にも入れる（WSL で1回実行）
 ```
 
 - Claude Code：ユーザー設定 `~/.claude/settings.json` に UserPromptSubmit・Stop のフックを足す（ほかの設定は残す。2回実行しても重ならない）。スキルは `~/.claude/skills/work-log/SKILL.md`。
 - Copilot（Copilot CLI と、WSL につないだ VSCode）：`~/.copilot/hooks/wikidash-log.json`（userPromptSubmitted・agentStop）とスキル `~/.copilot/skills/work-log/SKILL.md`（`COPILOT_HOME` があればその下）。
-- Windows 側の VSCode の Copilot（`--windows`）：Windows のユーザーフォルダーの `.copilot/hooks/wikidash-log.json` とスキル。フックとスキルのコマンドは `wsl.exe -e <WSL の python3> session_log.py …` で WSL の Python を呼び、記録は WSL の共通の場所に書く。Windows の作業フォルダー（`C:\…`）は `/mnt/c/…` として扱う。ユーザーフォルダーが見つからないときは `--windows-home /mnt/c/Users/<名前>`。
+- Windows 側の VSCode の Copilot（`--windows`）：PowerShell 版 `session_log.ps1` を Windows の `%LOCALAPPDATA%\wikidash\` に写し、Windows のユーザーフォルダーの `.copilot/hooks/wikidash-log.json`（`powershell` のコマンド）とスキルを置く。Windows 側の AI は Windows の PowerShell だけで動き、記録を `%LOCALAPPDATA%\wikidash\sessions` に書く。スクリプトは本文を読んで `[scriptblock]::Create` で呼ぶので、PowerShell の実行ポリシーに左右されない。ユーザーフォルダーが見つからないときは `--windows-home /mnt/c/Users/<名前>`。
 - VSCode のフックはプレビューの機能で、組織の設定で止められていることがある。フックが動かないときも、スキルに従って AI が `start` と `note --done` を書けば記録できる。
 
 ## 共通の場所
 
-`~/.local/state/wikidash/sessions/`（環境変数 `WIKIDASH_SESSIONS` で変える。ダッシュボードは設定ファイルの `[sessions] dir` でも変えられ、AI 側の `WIKIDASH_SESSIONS` と同じ場所にする）。Wiki の外なので OneDrive には写らない。
+`~/.local/state/wikidash/sessions/`（WSL・Mac の AI。環境変数 `WIKIDASH_SESSIONS` で変える）と、Windows 側の AI の `%LOCALAPPDATA%\wikidash\sessions`。ダッシュボードはどちらも読む（WSL からは `/mnt/c/Users/*/AppData/Local/wikidash/sessions`）。設定ファイルの `[sessions] dirs = ["…", "…"]` で読む場所を決めることもできる。どちらも Wiki の外なので OneDrive には写らない。
 
 ```
 sessions/2026-12-08/1405-search-api-abcdef12.md
@@ -63,6 +63,7 @@ python3 <ダッシュボード>/server/wikidash/session_log.py start --title "�
 ```
 
 - `--summary -` なら標準入力から読む。
+- Windows 側の AI は、スキルに書かれた PowerShell のコマンド（`note -Title … -Summary … -Left … [-Related …] [-Done]`、`start -Title …`）で書く。
 - 書く先は、作業フォルダーのリポジトリ（`.git` のあるフォルダー）のまだ取り込まれていない最後の作業。なければ新しく作る。
 - Claude Code のサンドボックスを使っている場合は、このコマンドと共通の場所への書き込みを許可する。
 

@@ -344,11 +344,10 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
             return False
 
     # --- Wiki の外の AI の作業記録（session_log.py）を Daily に取り込む ---
-    sessions_dir = config.sessions_dir or session_log.root()
-
     def import_sessions() -> int:
         at = dt.datetime.now().replace(second=0, microsecond=0)
-        items = outside.pending(sessions_dir, at)
+        dirs = config.sessions_dirs if config.sessions_dirs is not None else outside.default_dirs()
+        items = [x for d in dirs for x in outside.pending(d, at)]
         if not items:
             return 0
         readmes = {}

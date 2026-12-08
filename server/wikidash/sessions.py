@@ -1,7 +1,8 @@
 """Wiki の外の AI の作業記録（session_log.py が書く1作業1ファイル）を、Daily の作業ログに取り込む。
 
 書き終わったもの（応答の終わりから GAP 分たった・--done で終えた・STALE 分たっても終わりが来ない）だけを取り込む。
-取り込んだファイルには `- 取り込み: <Daily のパス>` を書き、二度は取り込まない。作業フォルダーが Wiki の中のものは取り込まない。
+取り込んだファイルには `- 取り込み: <Daily のパス>` を書き、二度は取り込まない。
+置き場所は WSL・Mac の session_log.py の場所と、Windows 側の session_log.ps1 の場所（%LOCALAPPDATA%\\wikidash\\sessions）。作業フォルダーが Wiki の中のものは取り込まない。
 """
 
 from __future__ import annotations
@@ -15,6 +16,14 @@ from . import worklog
 
 FRONT_END = re.compile(r"^## ")
 REPO_FIELD = re.compile(r"^- リポジトリ[:：]\s*(.+)$")
+
+
+WINDOWS_DIRS = "/mnt/c/Users/*/AppData/Local/wikidash/sessions"  # Windows 側の AI（session_log.ps1）の置き場所
+
+
+def default_dirs() -> list[Path]:
+    """WSL・Mac の置き場所と、WSL から見える Windows 側の置き場所。"""
+    return [sl.root(), *sorted(Path("/").glob(WINDOWS_DIRS.lstrip("/")))]
 
 
 def ready(s: dict, at: dt.datetime) -> bool:

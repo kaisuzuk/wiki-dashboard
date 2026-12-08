@@ -11,7 +11,8 @@
         フックのない AI が作業の始まりを書く。終わりは note --done。
     python session_log.py install [--windows]
         Claude Code のユーザー設定（~/.claude/settings.json）と Copilot のユーザーのフック（~/.copilot/hooks/wikidash-log.json）を入れ、
-        スキル work-log を ~/.claude/skills と ~/.copilot/skills に置く。--windows で Windows 側の VSCode の Copilot（%USERPROFILE%\\.copilot）にも入れる。
+        スキル work-log を ~/.claude/skills と ~/.copilot/skills に置く。--windows で Windows 側の VSCode の Copilot にも入れる（PowerShell 版 session_log.ps1 を %LOCALAPPDATA%\\wikidash に置き、
+        記録は %LOCALAPPDATA%\\wikidash\\sessions に書く。ダッシュボードはそこも読む）。
 
 置き場所は環境変数 WIKIDASH_SESSIONS、なければ ~/.local/state/wikidash/sessions。
 ファイルは <置き場所>/YYYY-MM-DD/HHMM-<リポジトリ>-<セッション>.md。冒頭の箇条書き（`- 項目: 値`）と「## 進捗」「## 残課題」。
@@ -48,17 +49,9 @@ def now() -> dt.datetime:
     return dt.datetime.now().replace(second=0, microsecond=0)
 
 
-def local_path(cwd: str) -> str:
-    """Windows のパス（C:\\Users\\…、Windows 側の VSCode のフックから届く）を WSL のパス（/mnt/c/Users/…）にする。"""
-    m = re.match(r"^([A-Za-z]):[\\/](.*)$", cwd)
-    if m and os.sep == "/":
-        return f"/mnt/{m.group(1).lower()}/" + m.group(2).replace("\\", "/")
-    return cwd
-
-
 def repo_of(cwd: str | Path) -> Path:
     """作業フォルダーのリポジトリ（.git のあるフォルダー）。なければ作業フォルダーそのもの。"""
-    p = Path(local_path(str(cwd))).resolve()
+    p = Path(cwd).resolve()
     for d in (p, *p.parents):
         if (d / ".git").exists():
             return d
@@ -225,7 +218,10 @@ def start(a: argparse.Namespace) -> int:
     return 0
 
 
-def skill_text(command: str) -> str:
+def skill_text(command: str, windows: bool = False) -> str:
+    """スキル work-log。windows のときは PowerShell の書き方（-Title など）。"""
+    opt = (lambda name: f"-{name.capitalize()}") if windows else (lambda name: f"--{name}")
+    shell = "powershell" if windows else "bash"
     return f"""---
 name: {SKILL_NAME}
 description: リポジトリなど Wiki の外で行った作業を、Wiki ダッシュボードの作業記録に残す。作業のまとまりが終わって結果を伝える前と、作業の終わり（「今日はここまで」「終わり」など）に使う。
@@ -238,21 +234,22 @@ description: リポジトリなど Wiki の外で行った作業を、Wiki ダ�
 ## 書くとき
 
 - 作業のまとまりが終わって、結果をユーザーに伝える前に1回書く。前に書いた内容は、そのたびに今の状態で書き直す。
-- ユーザーが作業の終わりを告げたら `--done` を付けて書く。
+- ユーザーが作業の終わりを告げたら `{opt("done")}` を付けて書く。
+- 作業フォルダー（リポジトリ）で実行する。
 
-```bash
-{command} note --title "<作業名>" --summary "<進捗>" --left "<残課題>"
+```{shell}
+{command} note {opt("title")} "<作業名>" {opt("summary")} "<進捗>" {opt("left")} "<残課題>"
 ```
 
 - 作業名：何の作業かを短く（例：検索APIの改修）。リポジトリ名は付けない（ダッシュボードが付ける）。
 - 進捗：この作業でどこまで進めたかを1〜3行。調べた経過やコマンドの出力は書かない。
 - 残課題：残っている作業・確認事項。なければ「なし」。
-- 関連する Wiki のタスクのパスが分かっていれば `--related 3_tasks/<名前>.md` を付ける。
+- 関連する Wiki のタスクのパスが分かっていれば `{opt("related")} 3_tasks/<名前>.md` を付ける。
 - 認証情報・トークン・個人名は書かない。人は役割名にする。
 
 ## フックがない AI のとき
 
-開始・終了の時刻をフックで書けない AI のときは、作業を始めるときに `{command} start --title "<作業名>"` を実行し、終えるときに `note --done` で書く。
+開始・終了の時刻をフックで書けない AI のときは、作業を始めるときに `{command} start {opt("title")} "<作業名>"` を実行し、終えるときに `{opt("done")}` を付けて note を書く。
 """
 
 
@@ -265,19 +262,30 @@ def windows_home() -> Path | None:
         return None
 
 
-def copilot_hooks_file(home: Path, command: str) -> Path:
+def windows_path(p: Path) -> str:
+    """/mnt/c/Users/… → C:\\Users\\…"""
+    parts = p.parts
+    return f"{parts[2].upper()}:\\" + "\\".join(parts[3:]) if len(parts) > 3 and parts[1] == "mnt" else str(p)
+
+
+def ps_command(script: str) -> str:
+    """Windows の PowerShell で session_log.ps1 を呼ぶコマンド（実行ポリシーに左右されないよう、スクリプトの本文から呼ぶ）。"""
+    return f"& ([scriptblock]::Create([IO.File]::ReadAllText('{script}', [Text.Encoding]::UTF8)))"
+
+
+def copilot_hooks_file(home: Path, command: str, key: str = "command") -> Path:
     """Copilot（CLI・VSCode）のユーザーのフック：<home>/.copilot/hooks/wikidash-log.json"""
-    entry = [{"type": "command", "command": command, "timeoutSec": 10}]
+    entry = [{"type": "command", key: command, "timeoutSec": 10}]
     path = home / "hooks" / "wikidash-log.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"version": 1, "hooks": {e: entry for e in COPILOT_EVENTS}}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return path
 
 
-def put_skill(home: Path, command: str) -> Path:
+def put_skill(home: Path, command: str, windows: bool = False) -> Path:
     path = home / "skills" / SKILL_NAME / "SKILL.md"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(skill_text(command), encoding="utf-8")
+    path.write_text(skill_text(command, windows), encoding="utf-8")
     return path
 
 
@@ -301,15 +309,20 @@ def install(a: argparse.Namespace) -> int:
     copilot = Path(os.environ.get("COPILOT_HOME", "~/.copilot")).expanduser()
     print(f"Copilot のフックを置きました：{copilot_hooks_file(copilot, f'{command} hook copilot')}")
     print(f"スキルを置きました：{put_skill(copilot, command)}")
-    # Windows 側で動く VSCode の Copilot（フックとスキルのコマンドは wsl.exe で WSL の Python を呼ぶ）
+    # Windows 側で動く VSCode の Copilot（PowerShell 版を Windows に置き、Windows の置き場所に書く）
     if a.windows or a.windows_home:
         home = Path(a.windows_home) if a.windows_home else windows_home()
         if home is None or not home.is_dir():
             print("Windows のユーザーフォルダーが見つかりません（--windows-home で指定する）", file=sys.stderr)
             return 1
-        win = f"wsl.exe -e {sys.executable} {me}"
-        print(f"Windows の Copilot のフックを置きました：{copilot_hooks_file(home / '.copilot', f'{win} hook copilot')}")
-        print(f"スキルを置きました：{put_skill(home / '.copilot', win)}")
+        script = home / "AppData/Local/wikidash/session_log.ps1"
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text(me.with_suffix(".ps1").read_text(encoding="utf-8"), encoding="utf-8-sig")  # Windows PowerShell 5.1 は BOM で UTF-8 と読む
+        win = ps_command(windows_path(script))
+        print(f"Windows 版のスクリプトを置きました：{script}")
+        print(f"Windows の Copilot のフックを置きました：{copilot_hooks_file(home / '.copilot', f'{win} hook copilot', 'powershell')}")
+        print(f"スキルを置きました：{put_skill(home / '.copilot', win, windows=True)}")
+        print(f"Windows の作業の記録の置き場所：{script.parent / 'sessions'}（ダッシュボードが読む）")
     print(f"作業の記録の置き場所：{root()}")
     return 0
 
@@ -331,7 +344,7 @@ def main(argv: list[str]) -> int:
         x.add_argument("--cwd")
         x.add_argument("--agent")
     i = sub.add_parser("install", help="Claude Code・Copilot のフックとスキルを入れる")
-    i.add_argument("--windows", action="store_true", help="Windows 側の VSCode の Copilot にも入れる（WSL で実行する）")
+    i.add_argument("--windows", action="store_true", help="Windows 側の VSCode の Copilot にも入れる（PowerShell 版を Windows に置く。WSL で実行する）")
     i.add_argument("--windows-home", help="Windows のユーザーフォルダー（WSL から見たパス。--windows で見つからないとき）")
     a = p.parse_args(argv)
     if a.cmd == "hook":
