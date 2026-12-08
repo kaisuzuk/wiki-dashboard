@@ -5,6 +5,14 @@ const k = (key: string, m: Partial<KeyboardEvent> = {}) =>
   ({ key, code: m.code ?? "", ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...m }) as KeyboardEvent;
 
 describe("タブの操作のキー", () => {
+  it("Ctrl/⌘+Shift+H と Windows の Alt+Home でホームを出す（ターミナルの中でも）", () => {
+    expect(tabAction(k("H", { ctrlKey: true, shiftKey: true, code: "KeyH" }), false)).toEqual({ t: "home" });
+    expect(tabAction(k("H", { ctrlKey: true, shiftKey: true, code: "KeyH" }), false, false, true)).toEqual({ t: "home" });
+    expect(tabAction(k("H", { metaKey: true, shiftKey: true, code: "KeyH" }), true)).toEqual({ t: "home" });
+    expect(tabAction(k("Home", { altKey: true }), false)).toEqual({ t: "home" });
+    expect(tabAction(k("h", { ctrlKey: true, code: "KeyH" }), false)).toBeNull();
+    expect(tabAction(k("H", { ctrlKey: true, shiftKey: true, code: "KeyH" }), true)).toBeNull();
+  });
   it("Windows：Ctrl+W・Ctrl+F4 で閉じ、Ctrl+Shift+T で開き直す", () => {
     expect(tabAction(k("w", { ctrlKey: true }), false)).toEqual({ t: "close" });
     expect(tabAction(k("F4", { ctrlKey: true }), false)).toEqual({ t: "close" });

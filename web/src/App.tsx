@@ -319,6 +319,13 @@ export function App() {
     else if (a.t === "nth") next = groups.nth(v, a.n, HOME);
     else if (a.t === "shift") next = groups.shift(v, a.dir, HOME);
     else if (a.t === "side") next = groups.toSide(v, a.dir, HOME);
+    else if (a.t === "home") {
+      next = groups.show(v, 0, HOME, HOME);
+      if (next === v && v.focus === 0) return;
+      updateView(curRef.current, () => next);
+      setTimeout(() => (document.activeElement as HTMLElement | null)?.blur?.(), 0);
+      return;
+    }
     else if (a.t === "recent") {
       if (!recentWalk.current) {
         const order = groups.orderOf(v, g, HOME);
