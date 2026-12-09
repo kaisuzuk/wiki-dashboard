@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 取り込み後の確認：依存パッケージの導入、テスト、サンプル Wiki での起動確認をまとめて行う。
+# 取り込み後の確認：依存パッケージの導入、画面のビルド、テスト、サンプル Wiki での起動確認をまとめて行う。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -11,6 +11,9 @@ fi
 
 echo "== 依存パッケージ"
 uv sync --frozen --quiet
+
+echo "== 画面のビルド"
+scripts/build-web.sh
 
 echo "== テスト"
 uv run pytest -q

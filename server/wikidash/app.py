@@ -1036,7 +1036,7 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
     async def index(_: Request) -> Response:
         page = config.static_dir / "index.html"
         if not page.is_file():
-            return Response("画面がビルドされていない（web で npm run build）", status_code=503,
+            return Response("画面がビルドされていない（scripts/build-web.sh を実行する）", status_code=503,
                             media_type="text/plain; charset=utf-8")
         return FileResponse(page, headers={"cache-control": "no-cache"})
 

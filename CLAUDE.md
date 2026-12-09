@@ -143,7 +143,7 @@ Wiki ダッシュボードの開発リポジトリ。
 - サーバー：Starlette ＋ uvicorn（uvloop・httptools）、orjson、watchfiles。依存は `pyproject.toml` と `uv.lock` で固定する。
 - ターミナル：ptyprocess（サーバー）、xterm.js と fit・WebGL の拡張（画面）。
 - 画面：TypeScript ＋ Vite ＋ Preact。Markdown は markdown-it（生の HTML は表示しない）、編集は CodeMirror 6。シンタックスハイライトは `@codemirror/language-data` と `@lezer/highlight`。
-- 画面のビルド結果 `web/static/` はコミットする。会社PCでは npm を使わない。
+- 画面のビルド結果 `web/static/` は Git に入れない（`.gitignore`）。どの端末でも pull のあとに `scripts/build-web.sh`（`scripts/check.sh` も呼ぶ）でビルドする。
 - 外部 CDN は使わない（CSP で自サーバーの資源だけを許可している）。
 - Edge・Chrome の「アプリとしてインストール」で専用のウィンドウ（アドレスバー・ブックマークなし）で開ける。マニフェストとアイコンは `web/public/`（ビルドで `web/static/` の直下に出て、サーバーは `app.py` の `APP_FILES` だけを配る）。アプリのウィンドウではブラウザが Ctrl+W・Ctrl+Tab などを取らず、ページに届く。
 
@@ -153,13 +153,14 @@ Wiki ダッシュボードの開発リポジトリ。
 uv sync                                   # Python の依存パッケージ
 uv run pytest -q                          # サーバーのテスト
 uv run wikidash --wiki <Wiki のフォルダー>  # 起動（http://localhost:8765/）
-scripts/check.sh                          # 依存の導入・テスト・起動確認をまとめて
+scripts/build-web.sh                      # 画面のビルド（pull のあとに実行）
+scripts/check.sh                          # 依存の導入・画面のビルド・テスト・起動確認をまとめて
 
 cd web
 npm install
 npm test                                  # 画面のテスト（vitest）
 npm run dev                               # 開発サーバー（http://localhost:5173、API は 8765 へ中継）
-npm run build                             # web/static にビルド（コミット前に必ず実行）
+npm run build                             # web/static にビルド（scripts/build-web.sh と同じ）
 npm run build:demo                        # サーバーなしで動くデモを web/demo-dist/ に作る
 ```
 

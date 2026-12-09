@@ -1,3 +1,4 @@
+import sys
 import unicodedata
 
 import pytest
@@ -52,6 +53,7 @@ def test_case_and_regex(client, wiki):
     assert client.get("/api/search", params={"q": "("}).status_code == 200
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS のファイル名（NFD）の確認")
 def test_nfd_file_name_is_found_as_nfc(client, wiki):
     name = unicodedata.normalize("NFD", "ガイド.md")
     (wiki / "5_notes" / name).write_text("濁点のファイル名\n", encoding="utf-8")

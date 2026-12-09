@@ -8,13 +8,14 @@ Wiki（Markdown）を起点に、AI との協働・タスク管理・記録・�
 |---|---|
 | `server/wikidash/` | サーバー（Starlette ＋ uvicorn） |
 | `web/src/` | 画面のソース（TypeScript ＋ Preact） |
-| `web/static/` | 画面のビルド結果。サーバーがそのまま配信する（コミットする） |
+| `web/static/` | 画面のビルド結果。サーバーがそのまま配信する（Git には入れない。`scripts/build-web.sh` で作る） |
 | `tests/` | サーバーのテストと、架空のサンプル Wiki（`tests/fixtures/wiki/`） |
-| `scripts/check.sh` | 取り込み後の確認（依存パッケージ・テスト・起動） |
+| `scripts/build-web.sh` | 画面のビルド（`web/static/` に出す） |
+| `scripts/check.sh` | 取り込み後の確認（依存パッケージ・画面のビルド・テスト・起動） |
 
 ## 会社PCでの準備（初回）
 
-1. uv を入れる：`curl -LsSf https://astral.sh/uv/install.sh | sh`
+1. uv を入れる：`curl -LsSf https://astral.sh/uv/install.sh | sh`。画面のビルドに Node.js（20 以上、npm つき）も入れる
 2. リポジトリを WSL のホームに取得する：`git clone https://github.com/kaisuzuk/wiki-dashboard ~/wiki-dashboard`
 3. Wiki 本体を WSL のホームに写す（OneDrive 側は以後、読むだけにする）
    ```bash
@@ -54,7 +55,7 @@ cd ~/wiki-dashboard && git pull && scripts/check.sh
 uv sync                       # Python の依存パッケージ
 cd web && npm install         # 画面の依存パッケージ
 npm run dev                   # 画面の開発サーバー（http://localhost:5173、API はサーバーへ中継）
-npm run build                 # web/static にビルドする（コミット前に必ず実行）
+npm run build                 # web/static にビルドする（scripts/build-web.sh と同じ）
 uv run pytest -q              # テスト
 ```
 
