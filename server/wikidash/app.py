@@ -37,6 +37,8 @@ from .review import Review, is_auto
 from . import search as searching
 from .ai_status import AiStatus
 from . import worklog
+from . import session_log
+from . import sessions as outside
 from . import tweets as tweeting
 from . import lint as linting
 from .wiki.git import GitError, WikiGit
@@ -118,6 +120,7 @@ def daily_path(day: dt.date) -> str:
 
 SAVE_MERGE = 300  # 画面からの保存（自動保存）は、同じファイルの続けての保存をこの秒数のあいだ1件にまとめる
 APP_FILES = ("manifest.webmanifest", "icon-192.png", "icon-512.png")  # アプリとして入れるためのファイル（web/public）
+SESSIONS_EVERY = 60  # 秒。Wiki の外の AI の作業記録を取り込みに見る間隔
 LOG_SCAN = 2000  # 保存履歴・Claude の編集の記録を id で探す範囲
 
 
@@ -170,28 +173,17 @@ INTERRUPT_KEYS = ("\x03", "\x1b")  # ターミナルでの Ctrl+C と Esc（Clau
 
 
 def parent_prompt(port: int) -> str:
-    """親（Wiki）の Claude Code に足すシステムプロンプト：作業の記録の始め方と報告の受け方。"""
+    """親（Wiki）の Claude Code に足すシステムプロンプト：作業の記録の始め方と、Wiki の外の作業の記録。"""
     cli = f"{shlex.quote(sys.executable)} {shlex.quote(str(AI_CLI))} {port}"
     return (
         "あなたは Wiki ダッシュボードの親セッションで、作業フォルダーは Wiki。"
         "リポジトリでの作業はダッシュボードの外（VSCode の Claude や Copilot など）で行う。"
         f"作業を始めると言われたら `{cli} start --title <作業名> [--related <Wiki のタスクのパス>]` で今日の Daily に記録を始める。"
-        "外の作業が終わると報告が届くので、その内容を Wiki（今日の Daily の作業ログと関連タスク）に反映する。"
+        "Wiki の外の AI の作業は、ダッシュボードが作業ログに `### HH:MM〜HH:MM リポジトリ名：作業名` で取り込む。進捗やタスクの更新を頼まれたときは、その記録を材料にする。"
     )
 
 
-REPORT_MAX = 50_000  # ai_cli.py done で受け取る報告の上限（文字）
 REQUEST_MAX = 4_000  # 右サイドバーの「AI に頼む」の上限（文字）
-
-
-def report_message(what: str, title: str, done: bool, report: str | None, related: str | None) -> str:
-    """作業の報告を親（Wiki）の Claude に渡すときの依頼文。Daily の書き方は Wiki の Skill「work-session」に任せる。"""
-    block = title if done else f"{title}（中断）"
-    return (f"{what}が{'完了' if done else '中断'}しました。"
-            + (f"報告：\n\n{report.strip()}\n\nこの報告をもとに、" if report else "報告はありません。作業の内容が分かる範囲で、")
-            + f"今日の Daily（{daily_path(dt.date.today())}）の作業ログの「{block}」の時間ブロックの「進捗」と「残課題」を、Wiki の Skill「work-session」の「終了」に従って書いてください。"
-            + (f"関連するタスク {related} の{'状態を done にし、' if done else ''}メモに結果を1〜2行で足してください。" if related else "")
-            + "書いたら、何をしたかを短く教えてください。")
 
 
 def prompt_args(command: tuple[str, ...], prompt: str) -> tuple[str, ...]:
@@ -269,7 +261,11 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
 
     def change_today(change) -> bool:
         """今日の Daily に変更をかけて書く（なければテンプレートから作る）。ほかで変わっていたら読み直してかけ直す。"""
-        rel = daily_path(dt.date.today())
+        return change_day(dt.date.today(), change)
+
+    def change_day(day: dt.date, change) -> bool:
+        """その日の Daily に変更をかけて書く（なければテンプレートから作る）。ほかで変わっていたら読み直してかけ直す。"""
+        rel = daily_path(day)
         for _ in range(3):
             try:
                 cur = store.read(rel)
@@ -279,7 +275,7 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
                     tpl = store.read(TEMPLATE).text
                 except (NotFound, PathError):
                     tpl = DEFAULT_DAILY
-                text, base = tpl.replace("{{date}}", dt.date.today().isoformat()), None
+                text, base = tpl.replace("{{date}}", day.isoformat()), None
             new = change(text)
             if new == text and base is not None:
                 return True
@@ -299,21 +295,6 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
             log.warning("作業記録を始められない: %s", work.title)
             return False
         return True
-
-    def record_stop(work, pause: bool) -> bool:
-        """その作業が記録中なら終える（中断なら作業名に「（中断）」）。記録中でなかったら False"""
-        now = dt.datetime.now().strftime("%H:%M")
-        stopped = False
-
-        def change(t: str) -> str:
-            nonlocal stopped
-            new = worklog.stop_entry(t, now, pause, work.title)
-            stopped = new != t
-            return new
-
-        if not change_today(change):
-            log.warning("作業記録を終えられない: %s", work.title)
-        return stopped
 
     async def on_outlook_events(events: list[Event]) -> None:
         await asyncio.to_thread(write_today_plan, events)
@@ -364,6 +345,51 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
             return True
         except (ValueError, OSError):
             return False
+
+    # --- Wiki の外の AI の作業記録（session_log.py）を Daily に取り込む ---
+    def import_sessions() -> int:
+        at = dt.datetime.now().replace(second=0, microsecond=0)
+        dirs = config.sessions_dirs if config.sessions_dirs is not None else outside.default_dirs()
+        items = [x for d in dirs for x in outside.pending(d, at)]
+        if not items:
+            return 0
+        readmes = {}
+        try:
+            entries = store.list_dir("2_projects")
+        except (NotFound, PathError):
+            entries = []
+        for e in entries:
+            if e.kind == "dir":
+                try:
+                    readmes[f"{e.path}/README.md"] = store.read(f"{e.path}/README.md").text
+                except (NotFound, PathError):
+                    pass
+        projects = outside.repo_projects(readmes)
+        done = 0
+        for path, s in items:
+            f = s["fields"]
+            if f.get("場所") and in_wiki(f["場所"]):
+                outside.mark(path, s, "なし（Wiki の中の作業）")
+                continue
+            start = session_log.parse_time(f.get("開始"))
+            day = start.date()
+            rel = daily_path(day)
+            related = f.get("関連") if f.get("関連") and store.is_visible(f["関連"]) else projects.get(f.get("リポジトリ", ""))
+            hm, lines = outside.block(s, rel, related)
+            if change_day(day, lambda t: outside.insert_block(t, hm, lines)):
+                outside.mark(path, s, rel)
+                done += 1
+        return done
+
+    async def sessions_loop() -> None:
+        while True:
+            try:
+                n = await asyncio.to_thread(import_sessions)
+                if n:
+                    log.info("Wiki の外の作業記録を %d 件取り込んだ", n)
+            except Exception as e:  # noqa: BLE001
+                log.warning("Wiki の外の作業記録を取り込めない: %s", e)
+            await asyncio.sleep(SESSIONS_EVERY)
 
     outlook = Outlook(outlook_fetch or (demo_fetch if config.outlook_demo else graph_fetch), on_outlook_events, broker.publish)
 
@@ -783,30 +809,6 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
             return err(409, "conflict")
         return JSON({"title": title, "daily": daily_path(dt.date.today())})
 
-    async def work_done(request: Request) -> Response:
-        """ダッシュボードの外の作業を終え（ai_cli.py done）、報告を親の Claude に渡す。{title, report?, outcome, related?}"""
-        try:
-            body = orjson.loads(await request.body() or b"{}")
-        except orjson.JSONDecodeError:
-            return err(400, "bad_body")
-        title = " ".join(str(body.get("title") or "").split())
-        if not title:
-            return err(400, "empty_title")
-        report = body.get("report")
-        if report is not None and (not isinstance(report, str) or len(report) > REPORT_MAX):
-            return err(400, "bad_report")
-        related = body.get("related")
-        if related is not None and (not isinstance(related, str) or not store.is_visible(related)):
-            related = None
-        done = body.get("outcome") != "paused"
-        work = types.SimpleNamespace(title=title, related=related)
-        stopped = await asyncio.to_thread(record_stop, work, not done)
-        msg = report_message(f"作業「{title}」", title, done, report if report and report.strip() else None, related)
-        delivered = await to_parent(msg)
-        # 画面は Wiki に戻り、親のターミナルを開いて知らせる
-        broker.publish({"type": "work-done", "title": title, "outcome": "done" if done else "paused",
-                        "report": bool(report and report.strip()), "delivered": delivered})
-        return JSON({"stopped": stopped, "delivered": delivered})
 
 
 
@@ -1043,11 +1045,14 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         task = asyncio.create_task(watch_wiki(store, on_changes, stop, poll=config.poll))
         log.info("wiki: %s (poll=%s) mirror: %s", config.wiki_root, config.poll, config.mirror.target)
         credits.start()
+        sessions_task = asyncio.create_task(sessions_loop()) if config.sessions_import else None
         try:
             yield
         finally:
             stop.set()
             task.cancel()
+            if sessions_task:
+                sessions_task.cancel()
             await outlook.close()
             await credits.close()
             await terms.close()
@@ -1090,7 +1095,6 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         Route("/api/claude/hook", claude_hook, methods=["POST"]),
         Route("/api/review/approve", review_approve, methods=["POST"]),
         Route("/api/work/start", work_start, methods=["POST"]),
-        Route("/api/work/done", work_done, methods=["POST"]),
         Route("/api/files", list_files, methods=["GET"]),
         Route("/api/search", search_text, methods=["GET"]),
         Route("/api/ai", ai_status, methods=["GET"]),

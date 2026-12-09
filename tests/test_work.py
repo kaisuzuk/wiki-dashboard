@@ -71,8 +71,13 @@ def test_ai_status_from_hooks(make, wiki):
 
 
 def test_report_is_submitted_to_parent(make, monkeypatch, wiki):
-    """報告を親に貼り付けたあと、親の応答が始まるまで Enter を押す"""
+    """親に貼り付けたあと、親の応答が始まるまで Enter を押す"""
+    import datetime as dt
     import threading
+    from wikidash.app import daily_path
+    daily = wiki / daily_path(dt.date.today())
+    daily.parent.mkdir(parents=True, exist_ok=True)
+    daily.write_text("# d\n\n## つぶやき\n\n- 09:00 思いつき\n", encoding="utf-8")
     import time
     from wikidash.term.session import Session
     sent: list[tuple[str, str]] = []
@@ -93,11 +98,11 @@ def test_report_is_submitted_to_parent(make, monkeypatch, wiki):
             c.post("/api/claude/hook", json={"hook_event_name": "UserPromptSubmit", "session_id": "p", "cwd": str(wiki), "prompt": "報告"}, headers=W)
         th = threading.Thread(target=prompted)
         th.start()
-        r = c.post("/api/work/done", json={"title": "x", "report": "## 結果\n直した"}, headers=W)
+        r = c.post("/api/tweets/sort", headers=W)
         th.join()
         assert r.json()["delivered"] is True
         to_parent = [t for sid, t in sent if sid == "claude"]
-        assert "## 結果\n直した" in to_parent[0] and to_parent[0].startswith("\x1b[200~")
+        assert "思いつき" in to_parent[0] and to_parent[0].startswith("\x1b[200~")
         assert to_parent.count("\r") == 1  # 親が受け取ったら押し直さない
 
 
@@ -148,14 +153,10 @@ def test_worklog_working_and_unknown_end():
         assert worklog.running(f"# d\n\n## 作業ログ\n\n{h}\n\n- 進捗: 未記入\n") is None
 
 
-def test_work_outside_dashboard(make, monkeypatch, wiki):
-    """ai_cli.py start / done：ダッシュボードの外の作業を記録し、報告を親の Claude に渡す"""
+def test_work_start(make, wiki):
+    """ai_cli.py start：今日の Daily に記録を始める"""
     import datetime as dt
     from wikidash.app import daily_path
-    from wikidash.term.session import Session
-    started: list[tuple] = []
-    monkeypatch.setattr(Session, "available", lambda self: True)
-    monkeypatch.setattr(Session, "start", lambda self: started.append((self.profile.id, self.once_args)))
     daily = wiki / daily_path(dt.date.today())
     with make() as c:
         assert c.post("/api/work/start", json={"title": " 検索の改修 ", "related": "3_tasks/性能測定.md"}).status_code == 403
@@ -165,26 +166,14 @@ def test_work_outside_dashboard(make, monkeypatch, wiki):
         assert r.status_code == 200 and r.json()["title"] == "検索の改修"
         text = daily.read_text(encoding="utf-8")
         assert "〜 検索の改修\n\n- 関連: [性能測定](" in text and "- 進捗: 作業中" in text
-        r = c.post("/api/work/done", json={"title": "検索の改修", "report": "## 結果\n直した", "outcome": "paused"}, headers=W)
-        assert r.json() == {"stopped": True, "delivered": True}
-        assert "検索の改修（中断）" in daily.read_text(encoding="utf-8")
-        pid, args = started[0]
-        assert pid == "claude" and "## 結果\n直した" in args[0] and "「検索の改修（中断）」" in args[0] and "work-session" in args[0]
-        # 記録中でなくても報告は渡す
-        assert c.post("/api/work/done", json={"title": "別の作業"}, headers=W).json() == {"stopped": False, "delivered": True}
 
 
-def test_ai_cli_start_and_done(tmp_path, monkeypatch, capsys):
+def test_ai_cli_start(monkeypatch):
     from wikidash import ai_cli
     calls = []
-    monkeypatch.setattr(ai_cli, "call", lambda port, method, path, body=None: calls.append((path, body)) or (
-        {"title": body["title"], "daily": "1_daily/d.md"} if path.endswith("start") else {"stopped": True, "delivered": True}))
+    monkeypatch.setattr(ai_cli, "call", lambda port, method, path, body=None: calls.append((path, body)) or {"title": body["title"], "daily": "1_daily/d.md"})
     assert ai_cli.main(["8765", "start", "--title", "A", "--related", "3_tasks/a.md"]) == 0
-    rep = tmp_path / "r.md"
-    rep.write_text("## 結果\nできた\n", encoding="utf-8")
-    assert ai_cli.main(["8765", "done", "--title", "A", "--report-file", str(rep)]) == 0
-    assert calls == [("/api/work/start", {"title": "A", "related": "3_tasks/a.md"}),
-                     ("/api/work/done", {"title": "A", "report": "## 結果\nできた\n", "outcome": "done", "related": None})]
+    assert calls == [("/api/work/start", {"title": "A", "related": "3_tasks/a.md"})]
 
 
 def test_interrupt_returns_to_idle():

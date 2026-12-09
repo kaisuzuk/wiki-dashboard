@@ -20,7 +20,7 @@ Wiki ダッシュボードの開発リポジトリ。
   - `docs/migration-check.md`：会社PCでの確認と乗り換えの手順（M7）
   - `docs/step1-feedback.md`：STEP 1 の改善点（確認中に出たものをためて、STEP 1 の最後にまとめて直す）
   - `docs/company-pc-survey.md`：会社PC（Windows・WSL・M365）でしか確かめられない事項の調査依頼と結果
-  - `docs/outside-work.md`：ダッシュボードの外（VSCode など）で行う作業の記録と報告（`ai_cli.py` の `start`・`done`）
+  - `docs/outside-work.md`：ダッシュボードの外（VSCode など）で AI と行う作業の記録（`session_log.py`）
 
 ### Wiki のデータ形式（今の Wiki をそのまま読み書きする）
 
@@ -33,7 +33,7 @@ Wiki ダッシュボードの開発リポジトリ。
 - 選択とコピー（一般的なカレンダーと同じ操作。`RightSidebar.tsx` の `onKey`）：ブロックを押すと選ぶ。Ctrl/⌘+C でコピー、空いているところを押すとその列のその時刻（15分単位）に点線が出て、Ctrl/⌘+V で同じ長さで貼る（押していなければコピー元と同じ列・同じ時刻）。予定をコピーして実績の列に貼ると会議として入る。同じ時間・同じ名前のものがすでにあれば、入れずにそれを選ぶ。Ctrl・Option・⌘ を押しながら実績をドラッグすると元を残して複製する。Delete で消す、Ctrl/⌘+Z で取り消す（タイムラインでの変更だけ。そのあとほかで変わっていたら戻さない）、Esc で選択をやめる。
 - ブロックの高さは時間の長さに合わせる（1分 1.2px、いちばん低くて 18px。低いものは時刻と名前を1行に）。予定と実績はそれぞれの列の中で、表示上で重なるものは横に並べ、右の列に重なるものがなければそこまで広げる（`Timeline.tsx` の `lanes`）。短いブロックのすぐあとに始まる長いブロックは横に並べずに幅いっぱいにし、短いほうを上に重ねて、長いほうの中身を重なる分だけ下げる（`shortOverlaps`）。進捗が未記入のブロック（会議を除く）には橙の点。
 - ドラッグ中（ブロックの移動・伸び縮み、空いているところの選択）は、離したときの開始と終了の位置に青い線と時刻を出し、上に「開始〜終了（長さ）」を出す。5分単位。ドラッグ中のブロックは幅いっぱいでほかのブロックの上に重ねる。
-- 「いまの作業」（`web/src/components/NowCard.tsx`）：右サイドバーのいちばん上に、見出しつきの高さの変わらない枠を置く（記録の有無・割り込み・入力欄で下の枠の位置が変わらない。高さは割り込み中のカードと入力欄が入る大きさ）。記録中はカード（割り込み・中断・終了。中断と終了はボタンだけで記録し、進捗と残課題は `未記入` のまま。割り込みの入力欄はカードの中に開く）、記録していないときは作業名の欄（Enter か「開始」で記録を始める）と次の一手（ホームと同じ選び方の1件。題名でノートを開き、▶で記録を始める。「ほかを選ぶ」と、ホームを出す「先に片づける N件」。`NextUp.tsx`）を出す。記録は、この入力欄、タスクと案件のノートの「作業を始める」、AI（`ai_cli.py` の `start`・`done`）から始める。
+- 「いまの作業」（`web/src/components/NowCard.tsx`）：右サイドバーのいちばん上に、見出しつきの高さの変わらない枠を置く（記録の有無・割り込み・入力欄で下の枠の位置が変わらない。高さは割り込み中のカードと入力欄が入る大きさ）。記録中はカード（割り込み・中断・終了。中断と終了はボタンだけで記録し、進捗と残課題は `未記入` のまま。割り込みの入力欄はカードの中に開く）、記録していないときは作業名の欄（Enter か「開始」で記録を始める）と次の一手（ホームと同じ選び方の1件。題名でノートを開き、▶で記録を始める。「ほかを選ぶ」と、ホームを出す「先に片づける N件」。`NextUp.tsx`）を出す。記録は、この入力欄、タスクと案件のノートの「作業を始める」、Wiki の Claude（`ai_cli.py` の `start`）から始める。Wiki の外で AI と行う作業は別に取り込む（下の「ダッシュボードの外の作業」）。
 - 作業名の欄と関連（`web/src/related.ts`・`components/RelatedInput.tsx`）：「いまの作業」とあとから入れる実績の作業名の欄。打つと題名に語がすべて含まれるタスクと案件（完了・中止を除く）を欄のすぐ下に重ねて出し（先頭から一致・最近記録した順、8件まで）、選ぶと作業名と関連が入る。最後の行は打った語のまま始める・入れる。空のときは今日やると最近記録した（14日以内）もの。関連は欄の下の札で出し、× で外す。
 - 割り込み（守るのは「メインに戻れること」。時刻の細かさは求めない）：「いまの作業」の「割り込み」で、ひとことの内容と（任意で）今の作業はどこまでかを入れる。記録中の作業を「（中断）」で終え（どこまでかは進捗に書く）、`### HH:MM〜 割り込み：内容` を始める。メインは「戻る先」として割り込みのカードの中に残り（`web/src/workState.ts`、localStorage、1つだけ）、どこまでかを1行で出す。「戻る」でメインを同じ時刻から再開する。割り込み中の割り込みは入れ子にせず、戻る先はメインのまま。戻らないときは戻る先の × で外す。割り込みの始まりと戻ったときは、親の Claude（Wiki のターミナル）が動いていれば `POST /api/ai/{term}/ask` で伝え、関係するタスクへの反映を頼む。
 - 中断中：「いまの作業」の「中断」で止めた作業。右サイドバーの「いま」タブに一覧を出す。「再開」で始め直す（記録中の作業は中断にして中断中に入れる）。
@@ -183,7 +183,7 @@ STEP 0（現行機能の再現）を8つのマイルストーンで作り、旧�
 | マイルストーン | 内容 | 要件 | 状態 |
 |---|---|---|---|
 | S1-1 確認と切り戻し | AI が変えたファイルを確認待ちに並べ、ファイル単位で承認・元に戻す（Daily は確認なしで反映） | F-06・AIの権限 | 済み |
-| S1-2・S1-3 作業の記録と報告 | ノートの「作業を始める」で作業記録を始め、ダッシュボードの外の作業は `ai_cli.py` の `start`・`done` で記録し、報告を親の Claude に渡す | F-01〜F-04 | 済み |
+| S1-2・S1-3 作業の記録 | ノートの「作業を始める」で作業記録を始め、ダッシュボードの外の AI の作業は共通の場所の記録から Daily に取り込む | F-01〜F-04 | 済み |
 | S1-4 AI の作業状況と対話 | 状態と進捗のパネル、完了の通知、待ち時間の小作業の提案、作業中の AI への問い合わせ | F-15〜F-17 | 済み |
 
 ### AI の変更の確認と切り戻し（S1-1、`server/wikidash/review.py`・`GitPanel.tsx` の「確認」・`DiffView.tsx` の `ReviewBar`）
@@ -198,15 +198,17 @@ STEP 0（現行機能の再現）を8つのマイルストーンで作り、旧�
 ### 上部のバーと作業の始め方（`App.tsx`・`web/src/recordWork.ts`）
 
 - 上部のバーに「Wiki」（AI の状態の印つき）。ノートや比較のタブはその下の段（エディターのタブ。`App.tsx` の `views`、localStorage。左右の分割も含む）。
-- タスクと案件のノートの右上の「作業を始める」で、そのノートの名前を作業名、そのノートを関連にして、今日の Daily に作業記録を始める（記録中の作業は同じ時刻で終える）。作業はダッシュボードの外（VSCode など）で行い、終わりと報告は `ai_cli.py done` で知らせる。その場の作業は「いまの作業」の入力欄から始める。
-- 親（Wiki の Claude）には `--append-system-prompt` で、作業の記録の始め方（`ai_cli.py start`）と、外の作業の報告を Wiki に反映することを渡す。
+- タスクと案件のノートの右上の「作業を始める」で、そのノートの名前を作業名、そのノートを関連にして、今日の Daily に作業記録を始める（記録中の作業は同じ時刻で終える）。その場の作業は「いまの作業」の入力欄から始める。
+- 親（Wiki の Claude）には `--append-system-prompt` で、作業の記録の始め方（`ai_cli.py start`）と、外の AI の作業が作業ログに取り込まれることを渡す。
 - Copilot CLI の応答も AI の編集と確認待ちに入れる：サーバーが起動時に `~/.copilot/hooks/wikidash.json`（`COPILOT_HOME` があればその下）に UserPromptSubmit・Stop のフックを置く（`[git] copilot_hooks = false` で置かない）。フックの `cwd` が Wiki の外なら、Wiki の記録と AI の作業状況には入れない。
 - 報告を親に渡すとき（`app.py` の `to_parent`）は、親の Claude のターミナルに貼り付け、親の応答が始まる（UserPromptSubmit のフックが来る）まで間をあけて Enter を押す。親が動いていなければ、報告を最初の指示にして起動する。
 
-### ダッシュボードの外の作業（`server/wikidash/ai_cli.py`・`app.py` の `work_start`・`work_done`、`docs/outside-work.md`）
+### ダッシュボードの外の作業（`server/wikidash/session_log.py`・`sessions.py`、`docs/outside-work.md`）
 
-- `ai_cli.py <ポート> start --title … [--related …]`（`POST /api/work/start`）で今日の Daily に記録を始め、`done --title … [--report-file …|-] [--outcome done|paused]`（`POST /api/work/done`）で、その作業名が記録中なら終えて、報告を親の Claude に渡す（`to_parent`）。依頼文は `report_message`（Daily の書き方は Wiki の Skill「work-session」の「終了」に従うよう言う）。画面は Wiki に戻り、親のターミナルを開いて知らせを出す。
-- 報告は AI がファイルで渡す（上限 `REPORT_MAX`）。画面への通知は `{"type":"work-done","title","outcome","report","delivered"}`。
+- Wiki の外で AI と行う作業は、その AI が共通の場所（`~/.local/state/wikidash/sessions/<日付>/HHMM-<リポジトリ>-<セッション>.md`・`WIKIDASH_SESSIONS`、Windows 側は `%LOCALAPPDATA%\wikidash\sessions`。ダッシュボードは両方を読む（`sessions.py` の `default_dirs`、設定の `[sessions] dirs`））に1作業1ファイルで書く。冒頭の箇条書き（リポジトリ・場所・AI・セッション・開始・終了・関連・状態・取り込み）と「## 進捗」「## 残課題」。
+- 開始と終了の時刻はユーザー共通のフック（`session_log.py hook`。`session_log.py install` で Claude Code は `~/.claude/settings.json` に足し、Copilot（CLI・VSCode）は `~/.copilot/hooks/wikidash-log.json`（userPromptSubmitted・agentStop）。`--windows` で Windows 側の VSCode の Copilot には PowerShell 版 `session_log.ps1` を `%LOCALAPPDATA%\wikidash\` に置き、`powershell` のフックで呼ぶ。Windows 側の記録は `%LOCALAPPDATA%\wikidash\sessions`）が書く。前の応答の終わりから `GAP`（30分）あいた指示は別の作業にする。作業名・進捗・残課題はスキル `work-log`（`install` で `~/.claude/skills`・`~/.copilot/skills`、`--windows` で Windows 側にも置く）に従って AI が `session_log.py note` で書く。フックのない AI は `start` と `note --done`。
+- ダッシュボードは1分ごと（`SESSIONS_EVERY`）に、書き終わったもの（応答の終わりから `GAP`、`--done`、`STALE`（4時間）たっても終わりが来ない）を、開始した日の Daily の作業ログに開始時刻の順で `### HH:MM〜HH:MM リポジトリ名：作業名` と関連・進捗・残課題で書き、ファイルに `- 取り込み:` を付ける。関連は AI が書いた Wiki のパス、なければ案件 README の冒頭の `- リポジトリ:` が合う案件。作業フォルダーが Wiki の中のものは取り込まない。`[sessions] import = false` で止める。
+- AI と一緒にやらない作業は、つぶやきで残して Wiki の Claude との整理で実績にする。
 
 ### AI の作業状況と対話（S1-4、`server/wikidash/ai_status.py`・`web/src/ai.ts`・`web/src/components/AiPanel.tsx`）
 

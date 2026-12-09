@@ -138,8 +138,6 @@ export function App() {
     return { ...l, current: WIKI, term: true, views: { ...l.views, [WIKI]: termTab ? { ...v, termTab } : v } };
   };
 
-
-  /** 外の作業が終わったら（ai_cli.py done）：Wiki に戻り、報告を受け取った親の AI のターミナルを開く */
   /** 親の Claude のターミナルを開く（つぶやきの整理） */
   const openParent = () => {
     setLayout((l) => showTerm(l, "claude"));
@@ -149,15 +147,6 @@ export function App() {
     window.addEventListener(OPEN_PARENT, openParent);
     return () => window.removeEventListener(OPEN_PARENT, openParent);
   }, []);
-
-  const workDone = (ev: { title: string; outcome: "done" | "paused"; report: boolean; delivered: boolean }) => {
-    setLayout((l) => showTerm(l, "claude"));
-    setTimeout(() => window.dispatchEvent(new Event(TERM_FOCUS)), 80);
-    const what = ev.outcome === "paused" ? "中断" : "完了";
-    if (!ev.delivered) setNotice({ text: `「${ev.title}」を${what}にしました。親の Claude に報告を渡せませんでした`, warn: true });
-    else if (!ev.report) setNotice({ text: `「${ev.title}」を${what}にしました。報告は来ませんでした`, warn: true });
-    else setNotice({ text: `「${ev.title}」を${what}にしました。報告を親の Claude に渡しました` });
-  };
 
   useEffect(() => {
     try {
@@ -185,7 +174,6 @@ export function App() {
     const off = events.on((ev) => {
       if (ev.type === "mirror") setMirror((m) => ({ ...m, target: m?.target ?? null, lastSync: ev.conflicts.length ? m?.lastSync : ev.at, pending: false, conflicts: ev.conflicts }));
       if (ev.type === "files") setMirror((m) => (m?.target ? { ...m, pending: true } : m));
-      if (ev.type === "work-done") workDone(ev);
       if (ev.type === "ai" && ev.prev === "running" && (ev.state === "idle" || ev.state === "waiting")) notifyAi(ev.term, ev.state, ev.notice);
     });
     return () => {

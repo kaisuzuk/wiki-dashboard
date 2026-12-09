@@ -10,7 +10,6 @@ export type ServerEvent =
   | ({ type: "outlook" } & OutlookStatus)
   | { type: "git"; what: string }
   | { type: "ai"; term: string; state: AiState; prev: AiState | null; notice: string }
-  | { type: "work-done"; title: string; outcome: "done" | "paused"; report: boolean; delivered: boolean }
   | ({ type: "credits" } & CreditsStatus);
 export type CreditUsage = { percent: number | null; used: number | null; limit: number | null; unit: string | null; resets: string | null };
 export type CreditItem = { id: string; name: string; ok: boolean; usage: CreditUsage | null; at: number | null; reason: string | null; configured: boolean };
