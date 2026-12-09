@@ -7,7 +7,8 @@
  */
 import { createMarkdown, type ImageSrc } from "./blocks";
 
-export type Unit = { source: string; html: string; indent: number; kind: string };
+/** ln：Markdown 以外のファイルで、前（削除）か後の本文の何行目か（0始まり。色付けに使う） */
+export type Unit = { source: string; html: string; indent: number; kind: string; ln?: number };
 export type Op = { op: "same" | "del" | "add"; unit: Unit };
 
 const md = createMarkdown();
@@ -126,7 +127,7 @@ export function diffUnits(before: Unit[], after: Unit[], imageSrc?: ImageSrc): O
 /** Markdown 以外のファイル（コード）は1行ずつ比べる。表示はソースだけ。 */
 export function diffLines(before: string | null, after: string | null): Op[] {
   const units = (t: string | null): Unit[] =>
-    t === null || t === "" ? [] : t.replace(/\n$/, "").split("\n").map((source) => ({ source: source || " ", html: "", indent: 0, kind: "line" }));
+    t === null || t === "" ? [] : t.replace(/\n$/, "").split("\n").map((source, ln) => ({ source: source || " ", html: "", indent: 0, kind: "line", ln }));
   const a = units(before);
   const b = units(after);
   const steps = lcs(a, b, (x, y) => x.source.trimEnd() === y.source.trimEnd());

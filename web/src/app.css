@@ -520,6 +520,12 @@ body.resizing-x iframe, body.resizing-x .xterm { pointer-events: none; }
 .dw-add { background: var(--add-mark); border-radius: 3px; }
 .dw-del { background: var(--del-mark); border-radius: 3px; }
 .dl-table table { margin: 0; width: 100%; table-layout: fixed; }
+/* 表は1行ずつ比べるので、行のあいだを詰めて1つの表に見せる */
+.dl-body.md.dl-table > table { margin: 0; }
+.dl-table th, .dl-table td { padding: 2px 8px; line-height: 1.4; }
+.dl:has(.dl-table) .dl-sign, .dc:has(.dl-table) .dl-sign { top: 2px; }
+.dl:has(.dl-table) + .dl:has(.dl-table), .dr:has(.dl-table) + .dr:has(.dl-table) { margin-top: -1px; }
+.g-times { flex: none; font-size: 11px; color: var(--sub); }
 .dl-gap { display: block; width: 100%; margin: 6px 0; padding: 4px 0; font-size: 12px; color: var(--sub); border: 1px dashed var(--line); border-radius: 6px; }
 .dl-gap:hover { color: var(--accent); border-color: var(--accent); }
 .act-badge { background: var(--accent); }
@@ -754,21 +760,22 @@ body.resizing-x iframe, body.resizing-x .xterm { pointer-events: none; }
 .sr-line:hover { background: #e9edf3; }
 .sr-line mark { background: #fde68a; color: inherit; border-radius: 2px; }
 
-/* シンタックスハイライト（highlight.ts・ライブ編集のコードブロック） */
-:is(.note-raw, .cm-live-codeblock) .tok-keyword { color: #7c3aed; }
-:is(.note-raw, .cm-live-codeblock) :is(.tok-string, .tok-string2) { color: #0f7b3e; }
-:is(.note-raw, .cm-live-codeblock) .tok-comment { color: #8a94a6; font-style: italic; }
-:is(.note-raw, .cm-live-codeblock) :is(.tok-number, .tok-bool, .tok-atom) { color: #b45309; }
-:is(.note-raw, .cm-live-codeblock) :is(.tok-typeName, .tok-className, .tok-namespace) { color: #0e7490; }
-:is(.note-raw, .cm-live-codeblock) :is(.tok-variableName.tok-definition, .tok-propertyName.tok-definition) { color: #1d4ed8; }
-:is(.note-raw, .cm-live-codeblock) :is(.tok-propertyName, .tok-attributeName) { color: #1e40af; }
-:is(.note-raw, .cm-live-codeblock) :is(.tok-meta, .tok-labelName) { color: #6b7280; }
-:is(.note-raw, .cm-live-codeblock) .tok-invalid { color: #b42318; }
+/* シンタックスハイライト（highlight.ts・ライブ編集のコードブロック・比較タブ） */
+:is(.note-raw, .cm-live-codeblock, .diff-body) .tok-keyword { color: #7c3aed; }
+:is(.note-raw, .cm-live-codeblock, .diff-body) :is(.tok-string, .tok-string2) { color: #0f7b3e; }
+:is(.note-raw, .cm-live-codeblock, .diff-body) .tok-comment { color: #8a94a6; font-style: italic; }
+:is(.note-raw, .cm-live-codeblock, .diff-body) :is(.tok-number, .tok-bool, .tok-atom) { color: #b45309; }
+:is(.note-raw, .cm-live-codeblock, .diff-body) :is(.tok-typeName, .tok-className, .tok-namespace) { color: #0e7490; }
+:is(.note-raw, .cm-live-codeblock, .diff-body) :is(.tok-variableName.tok-definition, .tok-propertyName.tok-definition) { color: #1d4ed8; }
+:is(.note-raw, .cm-live-codeblock, .diff-body) :is(.tok-propertyName, .tok-attributeName) { color: #1e40af; }
+:is(.note-raw, .cm-live-codeblock, .diff-body) :is(.tok-meta, .tok-labelName) { color: #6b7280; }
+:is(.note-raw, .cm-live-codeblock, .diff-body) .tok-invalid { color: #b42318; }
 
 /* つぶやき（「いま」タブの下半分） */
 .right-body > section.tw { flex: 1 1 auto; min-height: 220px; display: flex; flex-direction: column; }
 .tw-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--pane); }
 .tw-head .fill { flex: 1; }
+.tw-head > * { white-space: nowrap; }
 .tw-title { font-size: 12px; font-weight: 700; color: var(--sub); }
 .tw-count { font-size: 12px; color: var(--accent); font-weight: 700; }
 .tw-list { flex: 1; min-height: 0; overflow-y: auto; background: #eef1f6; display: flex; flex-direction: column; }
@@ -781,8 +788,20 @@ body.resizing-x iframe, body.resizing-x .xterm { pointer-events: none; }
 .tw-to { display: block; margin-top: 2px; border: 0; background: none; padding: 0; font: inherit; font-size: 11px; color: var(--accent); text-decoration: underline; cursor: pointer; text-align: left; }
 .tw-to.plain { text-decoration: none; color: var(--sub); cursor: default; }
 .tw-in { flex: none; display: flex; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--line); background: var(--bg); }
-.tw-in input { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 16px; padding: 5px 12px; font: inherit; font-size: 13px; }
-.tw-in input:focus { outline: none; border-color: var(--accent); }
+.tw-in { align-items: flex-end; }
+.tw-in textarea { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 16px; padding: 5px 12px; font: inherit; font-size: 13px; line-height: 1.45; resize: none; }
+.tw-in textarea:focus, .tw-edit textarea:focus { outline: none; border-color: var(--accent); }
+.tw-list.off { background: var(--bg); }
+.tw-b { white-space: pre-wrap; }
+.tw-acts { display: none; flex: none; gap: 6px; align-self: center; font-size: 11px; }
+.tw-acts .link-btn { font-size: 11px; }
+.tw-acts .link-btn.warn { color: var(--warn); font-weight: 700; }
+.tw-row:hover .tw-acts, .tw-acts:focus-within { display: flex; }
+.tw-row.picking { cursor: pointer; }
+.tw-pick { flex: none; align-self: center; margin: 0 auto 0 0; accent-color: var(--accent); }
+.tw-edit { width: 90%; display: flex; flex-direction: column; gap: 4px; }
+.tw-edit textarea { border: 1px solid var(--accent); border-radius: 10px; padding: 5px 10px; font: inherit; font-size: 13px; line-height: 1.45; resize: none; }
+.tw-edit-btns { display: flex; justify-content: flex-end; gap: 6px; }
 .home-ai.tw-has { border-color: var(--accent); color: var(--accent); font-weight: 700; }
 .home-ai.tw-has:hover { background: var(--accent-soft); }
 /* 作業名の欄と関連の候補（RelatedInput） */

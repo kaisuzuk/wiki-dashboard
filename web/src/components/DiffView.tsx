@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { highlightBlocks, highlightLines, type Tok } from "../highlight";
 import { api, baseName, gitApi, type DiffSource, type DiffSpec } from "../api";
 import { drafts } from "../drafts";
 import { events } from "../events";
@@ -91,6 +92,25 @@ export function DiffView({ spec, onOpen, onReviewed }: Props) {
     };
   }, [JSON.stringify(spec)]);
 
+  // Markdown 以外のファイルは、前と後の本文ごとに色を付け、行の番号で引く
+  const [hl, setHl] = useState<{ before: Tok[][] | null; after: Tok[][] | null } | null>(null);
+  useEffect(() => {
+    setHl(null);
+    if (!src || !code) return;
+    let alive = true;
+    Promise.all([highlightLines(spec.path, src.before ?? ""), highlightLines(spec.path, src.after ?? "")]).then(
+      ([before, after]) => alive && setHl({ before, after }),
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+    };
+  }, [src]);
+  const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (body.current && !code && mode === "preview") highlightBlocks(body.current);
+  });
+
   const ops = useMemo(
     () =>
       src && code
@@ -127,9 +147,14 @@ export function DiffView({ spec, onOpen, onReviewed }: Props) {
     followLink(spec.path, a.getAttribute("href") ?? "", onOpen);
   };
 
+  const toks = (o: Op): Tok[] | null => {
+    if (!hl || o.unit.ln === undefined) return null;
+    const line = (o.op === "del" ? hl.before : hl.after)?.[o.unit.ln];
+    return line?.length ? line : null;
+  };
   const content = (o: Op) =>
     mode === "source" ? (
-      <pre class="dl-src">{o.unit.source}</pre>
+      <pre class="dl-src">{toks(o)?.map((t) => (t.cls ? <span class={t.cls}>{t.text}</span> : t.text)) ?? o.unit.source}</pre>
     ) : (
       <div
         class={`dl-body md${o.unit.kind.startsWith("trow:") || o.unit.kind === "thead" ? " dl-table" : ""}`}
@@ -230,7 +255,7 @@ export function DiffView({ spec, onOpen, onReviewed }: Props) {
       {src && src.before === null && src.after !== null && <div class="diff-note">新しいファイル</div>}
       {src && src.after === null && <div class="diff-note">このファイルは削除されています</div>}
       {src && added + removed === 0 && <div class="diff-note">違いはありません</div>}
-      <div class="diff-body" onClick={onClick}>
+      <div class="diff-body" ref={body} onClick={onClick}>
         {folded.map((f, i) =>
           f.kind === "item" ? (
             item(f.item, i)

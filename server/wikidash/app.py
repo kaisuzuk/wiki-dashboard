@@ -532,9 +532,19 @@ def create_app(config: Config, state_dir: Path | None = None, outlook_fetch=None
         """直近のつぶやき（Daily の「## つぶやき」）。"""
         return JSON({"items": await asyncio.to_thread(tweeting.collect, store, dt.date.today())})
 
-    async def tweets_sort(_: Request) -> Response:
-        """未整理のつぶやきを、親の Claude と対話で整理する。画面は親のターミナルを開く。"""
-        items = [i for i in await asyncio.to_thread(tweeting.collect, store, dt.date.today()) if i["to"] is None]
+    async def tweets_sort(request: Request) -> Response:
+        """つぶやきを、親の Claude と対話で整理する。keys（`path:line`）で選んだもの、なければ未整理のすべて。画面は親のターミナルを開く。"""
+        try:
+            body = orjson.loads(await request.body() or b"{}")
+        except orjson.JSONDecodeError:
+            return err(400, "bad_json")
+        keys = body.get("keys") if isinstance(body, dict) else None
+        items = await asyncio.to_thread(tweeting.collect, store, dt.date.today())
+        if isinstance(keys, list):
+            want = {str(k) for k in keys}
+            items = [i for i in items if f"{i['path']}:{i['line']}" in want]
+        else:
+            items = [i for i in items if i["to"] is None]
         if not items:
             return err(400, "empty")
         return JSON({"delivered": await to_parent(tweeting.sort_message(items)), "count": len(items)})
